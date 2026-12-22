@@ -118,6 +118,8 @@ export class Enemy {
 
     this.enraged = false;
     this.hitFlash = 0;
+    this.flinch = 0;
+    this.hitSide = 0;
     this.wanderAngle = Math.random() * Math.PI * 2;
     this.strafeDir = Math.random() < 0.5 ? -1 : 1;
     this.strafeTimer = 1.2 + Math.random() * 2.2;
@@ -317,6 +319,11 @@ export class Enemy {
 
     this.hp -= amount;
     this.hitFlash = 0.16;
+    this.flinch = Math.max(this.flinch, opts.interrupt ? 0.55 : 1);
+    if (dir) {
+      // 受击方向换算到敌人本地，用于受击回弹
+      this.hitSide = dir.x * Math.cos(this.yaw) - dir.z * Math.sin(this.yaw);
+    }
     this._drawBar();
 
     if (this.hp <= 0) {
@@ -552,6 +559,9 @@ export class Enemy {
         this.shockCd = Math.max(0, this.shockCd - dt);
       }
     }
+
+    // 受击回弹衰减
+    if (this.flinch > 0) this.flinch = Math.max(0, this.flinch - dt * 5.6);
 
     // 受击闪白
     if (this.hitFlash > 0) {
@@ -794,22 +804,23 @@ export class Enemy {
     }
 
     // 动画
+    const flinch = animMode === 'stagger' ? 0 : this.flinch;
     if (this.state === 'spawn') {
-      animateRig(this.rig, { mode: 'idle', time: this.time, phase: this.walkPhase });
+      animateRig(this.rig, { mode: 'idle', time: this.time, phase: this.walkPhase, dt, flinch });
     } else if (this.state === 'dead') {
       // 倒地后不再更改姿态
     } else if (animMode === 'attack') {
-      animateRig(this.rig, { mode: 'attack', attackKind: animKind, progress: clamp(animProgress, 0, 1), time: this.time });
+      animateRig(this.rig, { mode: 'attack', attackKind: animKind, progress: clamp(animProgress, 0, 1), time: this.time, dt, flinch, flinchSide: this.hitSide });
     } else if (animMode === 'stagger') {
-      animateRig(this.rig, { mode: 'stagger', progress: animProgress, time: this.time });
+      animateRig(this.rig, { mode: 'stagger', progress: animProgress, dirSide: this.hitSide, time: this.time, dt });
     } else {
       const moved = this.root.position.distanceTo(this.lastPos);
       const speed = dt > 0 ? moved / dt : 0;
       if (this.state === 'chase' && speed > 0.5) {
         this.walkPhase += dt * (5.2 + speed * 1.1) / Math.sqrt(this.scale);
-        animateRig(this.rig, { mode: 'run', phase: this.walkPhase, time: this.time, moveSpeed: speed });
+        animateRig(this.rig, { mode: 'run', phase: this.walkPhase, time: this.time, moveSpeed: speed, dt, flinch, flinchSide: this.hitSide });
       } else {
-        animateRig(this.rig, { mode: 'idle', time: this.time, phase: this.walkPhase });
+        animateRig(this.rig, { mode: 'idle', time: this.time, phase: this.walkPhase, dt, flinch, flinchSide: this.hitSide });
       }
     }
 
