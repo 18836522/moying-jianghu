@@ -1,746 +1,896 @@
 import * as THREE from 'three';
 
 /* =========================================================
-   材质与基础部件
+   程序化建模：武侠人物（无外部模型）
    ========================================================= */
+
+const HERO_SCALE = 1.0;
+const ENEMY_SCALE_GRUNT = 1.0;
+const ENEMY_SCALE_BLADE = 1.05;
+const BOSS_SCALE = 1.36;
+
+// 颜色
+const MAT = {
+  skin: 0xd8b38a,
+  skinDark: 0xb8906a,
+  clothMain: 0x1a2332,
+  clothInner: 0x2a3a52,
+  clothAccent: 0x8b2a22,
+  clothGold: 0xc9a35a,
+  hair: 0x1a1a22,
+  hairShine: 0x3a3a4a,
+  blade: 0xcfd8e6,
+  bladeEdge: 0xffffff,
+  leather: 0x3a2a1e,
+  glow: 0xff7a3a,
+};
 
 function mat(color, opts = {}) {
   return new THREE.MeshStandardMaterial({
     color,
-    roughness: 0.82,
-    metalness: 0.04,
+    roughness: opts.roughness != null ? opts.roughness : 0.78,
+    metalness: opts.metalness != null ? opts.metalness : 0.05,
     ...opts,
   });
 }
 
-function addMesh(parent, geo, material, x = 0, y = 0, z = 0, shadow = true) {
-  const m = new THREE.Mesh(geo, material);
-  m.position.set(x, y, z);
-  m.castShadow = shadow;
-  m.receiveShadow = shadow;
-  parent.add(m);
-  return m;
+function limbGeo(r, h, segs = 8) {
+  return new THREE.CylinderGeometry(r, r * 0.92, h, segs);
 }
 
-function boxGeo(w, h, d, yOff = 0, zOff = 0) {
-  const g = new THREE.BoxGeometry(w, h, d);
-  if (yOff !== 0 || zOff !== 0) g.translate(0, yOff, zOff);
-  return g;
+function sphere(r, segs = 12) {
+  return new THREE.SphereGeometry(r, segs, segs);
 }
 
-function createSword({ length = 1.62, width = 0.11, bladeMat, guardMat, gripMat, edgeMat }) {
-  const g = new THREE.Group();
-
-  const grip = addMesh(g, new THREE.CylinderGeometry(0.034, 0.038, 0.3, 6), gripMat, 0, 0, 0);
-  grip.castShadow = true;
-  addMesh(g, new THREE.SphereGeometry(0.052, 8, 6), guardMat, 0, 0.18, 0);
-  addMesh(g, new THREE.BoxGeometry(width * 2.2, 0.045, 0.075), guardMat, 0, -0.17, 0);
-
-  const shape = new THREE.Shape();
-  shape.moveTo(-width * 0.42, 0);
-  shape.lineTo(-width * 0.5, -length * 0.8);
-  shape.lineTo(0, -length);
-  shape.lineTo(width * 0.5, -length * 0.8);
-  shape.lineTo(width * 0.42, 0);
-  shape.closePath();
-  const bladeGeo = new THREE.ExtrudeGeometry(shape, { depth: 0.028, bevelEnabled: false });
-  bladeGeo.translate(0, -0.19, -0.014);
-  addMesh(g, bladeGeo, bladeMat, 0, 0, 0);
-
-  if (edgeMat) {
-    const edge = addMesh(g, new THREE.BoxGeometry(0.02, length * 0.68, 0.038), edgeMat, 0, -0.19 - length * 0.42, 0, false);
-    edge.castShadow = false;
-  }
-
-  g.userData.tipLocal = new THREE.Vector3(0, -0.19 - length, 0);
-  return g;
+function box(w, h, d) {
+  return new THREE.BoxGeometry(w, h, d);
 }
 
-function createSaber({ length = 1.35, width = 0.19, bladeMat, guardMat, gripMat, glowMat }) {
-  const g = new THREE.Group();
+/* ---------- 骨架节点 ---------- */
 
-  addMesh(g, new THREE.CylinderGeometry(0.036, 0.04, 0.34, 6), gripMat, 0, 0, 0);
-  addMesh(g, new THREE.SphereGeometry(0.055, 7, 5), guardMat, 0, 0.2, 0);
-  addMesh(g, new THREE.CylinderGeometry(0.1, 0.1, 0.04, 10), guardMat, 0, -0.19, 0);
-
-  const shape = new THREE.Shape();
-  shape.moveTo(-width * 0.5, 0);
-  shape.quadraticCurveTo(-width * 0.82, -length * 0.52, -width * 0.14, -length);
-  shape.lineTo(width * 0.34, -length * 0.9);
-  shape.quadraticCurveTo(width * 0.92, -length * 0.44, width * 0.5, 0);
-  shape.closePath();
-
-  const bladeGeo = new THREE.ExtrudeGeometry(shape, { depth: 0.034, bevelEnabled: false });
-  bladeGeo.translate(0, -0.21, -0.017);
-  const blade = addMesh(g, bladeGeo, bladeMat, 0, 0, 0);
-
-  if (glowMat) {
-    const glow = addMesh(g, new THREE.BoxGeometry(0.03, length * 0.7, 0.05), glowMat, width * 0.12, -0.21 - length * 0.48, 0, false);
-    glow.castShadow = false;
+class Rig {
+  constructor() {
+    this.root = new THREE.Group();
+    this.root.name = 'rig-root';
+    this.joints = {};
+    this.meshes = {};
+    this.mats = {};
+    this.flashMats = [];
   }
-
-  g.userData.tipLocal = new THREE.Vector3(0, -0.21 - length, 0);
-  g.userData.blade = blade;
-  return g;
-}
-
-function buildArm(side, mats, opts = {}) {
-  const arm = new THREE.Group();
-  arm.position.set(side * (opts.shoulderX ?? 0.38), opts.shoulderY ?? 0.65, 0);
-
-  const upperArm = addMesh(arm, boxGeo(0.17, 0.4, 0.18, -0.2), mats.sleeve);
-  addMesh(arm, new THREE.SphereGeometry(0.13, 10, 8), mats.sleeve, 0, -0.02, 0);
-  if (opts.shoulderTrim) {
-    addMesh(arm, new THREE.TorusGeometry(0.115, 0.016, 5, 12), opts.shoulderTrim, 0, -0.06, 0).rotation.x = Math.PI / 2;
+  addJoint(name, parent, pos) {
+    const g = new THREE.Group();
+    g.name = name;
+    g.position.copy(pos);
+    (parent || this.root).add(g);
+    this.joints[name] = g;
+    return g;
   }
-
-  const elbow = new THREE.Group();
-  elbow.position.y = -0.4;
-  arm.add(elbow);
-
-  addMesh(elbow, boxGeo(0.15, 0.34, 0.16, -0.17), mats.sleeve);
-
-  const cuff = addMesh(elbow, new THREE.CylinderGeometry(0.105, 0.165, 0.21, 8, 1, true), mats.sleeveCloth, 0, -0.32, 0);
-  cuff.castShadow = true;
-
-  if (opts.cuffTrim) {
-    const trim = addMesh(elbow, new THREE.TorusGeometry(0.158, 0.014, 5, 12), opts.cuffTrim, 0, -0.42, 0);
-    trim.rotation.x = Math.PI / 2;
+  addMesh(name, parent, geometry, material, pos, rot) {
+    const m = new THREE.Mesh(geometry, material);
+    m.name = name;
+    if (pos) m.position.copy(pos);
+    if (rot) m.rotation.set(rot.x, rot.y, rot.z);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    (parent || this.root).add(m);
+    this.meshes[name] = m;
+    return m;
   }
-
-  const hand = addMesh(elbow, new THREE.SphereGeometry(0.075, 8, 6), mats.skin, 0, -0.43, 0);
-
-  return { arm, elbow, hand, upperArm };
 }
 
 /* =========================================================
-   通用人形骨架
-   ========================================================= */
-
-function buildBaseRig(mats, cfg = {}) {
-  const root = new THREE.Group();
-  const model = new THREE.Group();
-  root.add(model);
-
-  const legL = new THREE.Group();
-  legL.position.set(-0.17, 0.93, 0);
-  const legR = new THREE.Group();
-  legR.position.set(0.17, 0.93, 0);
-
-  for (const [leg, side] of [
-    [legL, -1],
-    [legR, 1],
-  ]) {
-    addMesh(leg, boxGeo(0.205, 0.86, 0.23, -0.43), mats.pants);
-    addMesh(leg, boxGeo(0.23, 0.17, 0.37, -0.865, 0.055), mats.boots);
-    addMesh(leg, new THREE.BoxGeometry(0.235, 0.045, 0.12), mats.bootTrim || mats.pants, 0, -0.76, 0.075);
-    model.add(leg);
-  }
-
-  const upper = new THREE.Group();
-  upper.position.set(0, 1.08, 0);
-  upper.rotation.order = 'YXZ';
-  model.add(upper);
-
-  // 下摆
-  const skirt = addMesh(upper, new THREE.CylinderGeometry(0.315, 0.56, 0.74, 10, 1, true), mats.skirt, 0, -0.31, 0);
-  skirt.receiveShadow = false;
-  addMesh(upper, new THREE.TorusGeometry(0.545, 0.016, 5, 18), mats.skirtTrim || mats.skirt, 0, -0.675, 0).rotation.x = Math.PI / 2;
-
-  // 躯干
-  addMesh(upper, boxGeo(0.56, 0.6, 0.34, 0.38), mats.robe);
-  addMesh(upper, boxGeo(0.67, 0.15, 0.365, 0.655), mats.robe);
-
-  // 交领
-  const lapelL = addMesh(upper, new THREE.BoxGeometry(0.075, 0.62, 0.03), mats.lapel, -0.105, 0.43, 0.176);
-  lapelL.rotation.z = 0.3;
-  const lapelR = addMesh(upper, new THREE.BoxGeometry(0.075, 0.62, 0.03), mats.lapel, 0.105, 0.43, 0.176);
-  lapelR.rotation.z = -0.3;
-  if (mats.collarTrim) {
-    addMesh(upper, new THREE.BoxGeometry(0.06, 0.035, 0.36), mats.collarTrim, 0, 0.715, 0.012, false).visible = false;
-  }
-
-  // 腰带
-  const belt = addMesh(upper, new THREE.TorusGeometry(0.305, 0.05, 6, 18), mats.belt, 0, 0.06, 0);
-  belt.rotation.x = Math.PI / 2;
-  belt.scale.set(1.04, 0.94, 1);
-
-  // 腰带结与垂带
-  addMesh(upper, new THREE.SphereGeometry(0.085, 8, 6), mats.belt, 0.2, 0.03, 0.3);
-  const frontTail = addMesh(upper, boxGeo(0.085, 0.52, 0.025, -0.26), mats.belt, 0.23, -0.02, 0.325);
-  frontTail.rotation.z = -0.08;
-
-  // 背后飘带
-  const ribbons = [];
-  for (const side of [-1, 1]) {
-    const rib = new THREE.Group();
-    rib.position.set(side * 0.11, 0.05, -0.28);
-    addMesh(rib, boxGeo(0.085, 0.96, 0.022, -0.48), mats.ribbon || mats.belt);
-    addMesh(rib, boxGeo(0.06, 0.2, 0.024, -1.02), mats.ribbon || mats.belt).position.z = 0.01;
-    upper.add(rib);
-    ribbons.push(rib);
-  }
-
-  const left = buildArm(-1, mats, cfg.armOpts);
-  const right = buildArm(1, mats, cfg.armOpts);
-  upper.add(left.arm, right.arm);
-
-  // 头
-  const head = new THREE.Group();
-  head.position.set(0, 0.945, 0);
-  upper.add(head);
-  addMesh(head, new THREE.CylinderGeometry(0.085, 0.1, 0.17, 8), mats.skin, 0, -0.15, 0);
-  const skull = addMesh(head, new THREE.SphereGeometry(0.235, 16, 12), mats.skin, 0, 0, 0);
-  skull.scale.set(0.93, 1.06, 0.95);
-
-  const rig = {
-    root,
-    model,
-    upper,
-    legL,
-    legR,
-    armL: left.arm,
-    elbowL: left.elbow,
-    armR: right.arm,
-    elbowR: right.elbow,
-    handR: right.hand,
-    head,
-    ribbons,
-    frontTail,
-    skirt,
-    mats,
-    weapon: null,
-    flashMats: [mats.robe, mats.sleeve, mats.skin, mats.pants],
-    extra: {},
-  };
-
-  return rig;
-}
-
-/* =========================================================
-   主角 · 墨衣斗笠剑客
+   英雄建模
    ========================================================= */
 
 export function createHero() {
-  const mats = {
-    robe: mat(0x1b2c3c, { roughness: 0.85 }),
-    robeCloth: mat(0x1b2c3c, { roughness: 0.9, side: THREE.DoubleSide }),
-    skirt: mat(0x1a2a39, { roughness: 0.9, side: THREE.DoubleSide }),
-    sleeve: mat(0x223848, { roughness: 0.85 }),
-    sleeveCloth: mat(0x223848, { roughness: 0.9, side: THREE.DoubleSide }),
-    pants: mat(0x141c26, { roughness: 0.9 }),
-    boots: mat(0x0c1016, { roughness: 0.7 }),
-    bootTrim: mat(0x8f7750, { roughness: 0.6 }),
-    lapel: mat(0xe2d8c4, { roughness: 0.9 }),
-    belt: mat(0xb1372d, { roughness: 0.72 }),
-    ribbon: mat(0xc33c2f, { roughness: 0.7, side: THREE.DoubleSide }),
-    skirtTrim: mat(0x77d9cf, { roughness: 0.5, metalness: 0.25, emissive: 0x1d7772, emissiveIntensity: 0.45 }),
-    skin: mat(0xd7ac86, { roughness: 0.75 }),
-    hair: mat(0x0b0e13, { roughness: 0.55 }),
-    straw: mat(0xb8955f, { roughness: 0.96, side: THREE.DoubleSide }),
-    strawDark: mat(0x7d6340, { roughness: 1 }),
-    blade: mat(0xe6f1fb, { roughness: 0.14, metalness: 0.92, emissive: 0x5cc6e6, emissiveIntensity: 0.52 }),
-    guard: mat(0xc7a25f, { roughness: 0.35, metalness: 0.72 }),
-    grip: mat(0x2a1d1a, { roughness: 0.8 }),
-    edge: new THREE.MeshBasicMaterial({ color: 0xb9f5ff, toneMapped: false }),
-  };
+  const rig = new Rig();
+  const s = HERO_SCALE;
+  rig.root.scale.setScalar(s);
 
-  const rig = buildBaseRig(mats, {
-    armOpts: { cuffTrim: mats.skirtTrim, shoulderTrim: mats.guard },
-  });
+  // 材质
+  const mSkin = mat(MAT.skin, { roughness: 0.6 });
+  const mSkinDark = mat(MAT.skinDark, { roughness: 0.7 });
+  const mCloth = mat(MAT.clothMain, { roughness: 0.85 });
+  const mClothInner = mat(MAT.clothInner, { roughness: 0.8 });
+  const mAccent = mat(MAT.clothAccent, { roughness: 0.7 });
+  const mGold = mat(MAT.clothGold, { roughness: 0.4, metalness: 0.35 });
+  const mHair = mat(MAT.hair, { roughness: 0.9 });
+  const mHairShine = mat(MAT.hairShine, { roughness: 0.6 });
+  const mLeather = mat(MAT.leather, { roughness: 0.75 });
+  const mBlade = mat(MAT.blade, { roughness: 0.25, metalness: 0.85, color: 0xcfd8e6 });
+  const mBladeEdge = mat(MAT.bladeEdge, { roughness: 0.15, metalness: 0.95, emissive: 0x9fe8ff, emissiveIntensity: 0.18 });
+  const mGlow = mat(MAT.glow, { roughness: 0.4, emissive: MAT.glow, emissiveIntensity: 0.6, transparent: true, opacity: 0.0 });
 
-  // 斗笠
-  const hat = new THREE.Group();
-  hat.position.set(0, 0.15, 0);
-  const cone = addMesh(hat, new THREE.ConeGeometry(0.64, 0.25, 28, 1, true), mats.straw, 0, 0.125, 0);
-  cone.receiveShadow = false;
-  addMesh(hat, new THREE.TorusGeometry(0.635, 0.022, 6, 32), mats.strawDark, 0, 0.005, 0).rotation.x = Math.PI / 2;
-  addMesh(hat, new THREE.TorusGeometry(0.2, 0.025, 6, 18), mats.strawDark, 0, 0.19, 0).rotation.x = Math.PI / 2;
-  addMesh(hat, new THREE.ConeGeometry(0.075, 0.1, 10), mats.strawDark, 0, 0.28, 0);
-  rig.head.add(hat);
-  rig.extra.hat = hat;
+  rig.mats = { skin: mSkin, cloth: mCloth, accent: mAccent, gold: mGold, hair: mHair, blade: mBlade, glow: mGlow };
 
-  // 发髻与长马尾
-  addMesh(rig.head, new THREE.SphereGeometry(0.075, 8, 6), mats.hair, 0, 0.22, -0.12);
-  const ponytail = new THREE.Group();
-  ponytail.position.set(0, 0.1, -0.21);
-  const tail1 = addMesh(ponytail, new THREE.CylinderGeometry(0.06, 0.04, 0.45, 6), mats.hair, 0, -0.2, -0.02);
-  tail1.rotation.x = -0.28;
-  const tail2 = addMesh(ponytail, new THREE.CylinderGeometry(0.04, 0.012, 0.42, 6), mats.hair, 0, -0.58, -0.13);
-  tail2.rotation.x = -0.42;
-  rig.head.add(ponytail);
-  rig.extra.ponytail = ponytail;
+  // 脚底
+  const ground = new THREE.Group();
+  ground.position.set(0, 0, 0);
+  rig.root.add(ground);
 
-  // 眼部的暗影（斗笠下的冷峻轮廓）
-  const brow = addMesh(rig.head, new THREE.BoxGeometry(0.33, 0.075, 0.08), mats.hair, 0, 0.04, 0.185, false);
-  brow.rotation.x = 0.0;
+  // ---- 躯干 ----
+  // 胯
+  const pelvis = rig.addJoint('pelvis', null, new THREE.Vector3(0, 0.92, 0));
+  const pelvisMesh = rig.addMesh('pelvis', pelvis, new THREE.SphereGeometry(0.16, 12, 10), mCloth, new THREE.Vector3(0, 0, 0));
+  pelvisMesh.scale.set(1.15, 0.7, 0.95);
 
-  // 长剑
-  const sword = createSword({
-    length: 1.74,
-    width: 0.128,
-    bladeMat: mats.blade,
-    guardMat: mats.guard,
-    gripMat: mats.grip,
-    edgeMat: mats.edge,
-  });
-  sword.position.set(0, -0.44, 0.02);
-  rig.elbowR.add(sword);
-  rig.weapon = sword;
-  rig.sword = sword;
+  // 脊柱
+  const spine = rig.addJoint('spine', pelvis, new THREE.Vector3(0, 0.18, 0));
+  const spineMesh = rig.addMesh('spine', spine, new THREE.CylinderGeometry(0.13, 0.15, 0.34, 10), mCloth, new THREE.Vector3(0, 0.17, 0));
+  const chest = rig.addJoint('chest', spine, new THREE.Vector3(0, 0.34, 0));
+  const chestMesh = rig.addMesh('chest', chest, new THREE.SphereGeometry(0.19, 14, 12), mCloth, new THREE.Vector3(0, 0.05, 0));
+  chestMesh.scale.set(1.1, 1.05, 0.9);
+
+  // 肩膀
+  const shoulderL = rig.addJoint('shoulderL', chest, new THREE.Vector3(-0.2, 0.22, 0));
+  const shoulderR = rig.addJoint('shoulderR', chest, new THREE.Vector3(0.2, 0.22, 0));
+
+  // 脖子与头
+  const neck = rig.addJoint('neck', chest, new THREE.Vector3(0, 0.26, 0));
+  const neckMesh = rig.addMesh('neck', neck, new THREE.CylinderGeometry(0.055, 0.07, 0.16, 8), mSkin, new THREE.Vector3(0, 0.08, 0));
+  const head = rig.addJoint('head', neck, new THREE.Vector3(0, 0.18, 0));
+  const headMesh = rig.addMesh('head', head, new THREE.SphereGeometry(0.15, 16, 14), mSkin, new THREE.Vector3(0, 0.02, 0));
+  headMesh.scale.set(1.0, 1.05, 1.0);
+  // 发髻
+  const hairTop = rig.addMesh('hairTop', head, new THREE.SphereGeometry(0.155, 14, 12), mHair, new THREE.Vector3(0, 0.05, -0.02));
+  hairTop.scale.set(1.02, 0.7, 1.05);
+  const hairBack = rig.addMesh('hairBack', head, new THREE.ConeGeometry(0.11, 0.34, 10), mHair, new THREE.Vector3(0, -0.05, -0.12));
+  hairBack.rotation.x = 0.25;
+  // 发带
+  const hairBand = rig.addMesh('hairBand', head, new THREE.TorusGeometry(0.145, 0.018, 8, 24), mAccent, new THREE.Vector3(0, 0.08, 0));
+  hairBand.rotation.x = Math.PI / 2;
+  // 前额发丝
+  const bang = rig.addMesh('bang', head, new THREE.BoxGeometry(0.22, 0.06, 0.04), mHair, new THREE.Vector3(0, 0.1, 0.12));
+  bang.rotation.x = -0.3;
+
+  // ---- 手臂 ----
+  // 左臂
+  const armL = rig.addJoint('armL', shoulderL, new THREE.Vector3(0, 0, 0));
+  const upperArmL = rig.addMesh('upperArmL', armL, limbGeo(0.055, 0.26), mCloth, new THREE.Vector3(0, -0.13, 0));
+  const elbowL = rig.addJoint('elbowL', armL, new THREE.Vector3(0, -0.26, 0));
+  const lowerArmL = rig.addMesh('lowerArmL', elbowL, limbGeo(0.045, 0.24), mSkin, new THREE.Vector3(0, -0.12, 0));
+  const handL = rig.addJoint('handL', elbowL, new THREE.Vector3(0, -0.24, 0));
+  const handMeshL = rig.addMesh('handL', handL, sphere(0.05, 10), mSkin, new THREE.Vector3(0, 0, 0));
+
+  // 右臂（持剑）
+  const armR = rig.addJoint('armR', shoulderR, new THREE.Vector3(0, 0, 0));
+  const upperArmR = rig.addMesh('upperArmR', armR, limbGeo(0.055, 0.26), mCloth, new THREE.Vector3(0, -0.13, 0));
+  const elbowR = rig.addJoint('elbowR', armR, new THREE.Vector3(0, -0.26, 0));
+  const lowerArmR = rig.addMesh('lowerArmR', elbowR, limbGeo(0.045, 0.24), mSkin, new THREE.Vector3(0, -0.12, 0));
+  const handR = rig.addJoint('handR', elbowR, new THREE.Vector3(0, -0.24, 0));
+  const handMeshR = rig.addMesh('handR', handR, sphere(0.05, 10), mSkin, new THREE.Vector3(0, 0, 0));
+
+  // ---- 腿 ----
+  const legL = rig.addJoint('legL', pelvis, new THREE.Vector3(-0.1, -0.05, 0));
+  const upperLegL = rig.addMesh('upperLegL', legL, limbGeo(0.075, 0.34), mCloth, new THREE.Vector3(0, -0.17, 0));
+  const kneeL = rig.addJoint('kneeL', legL, new THREE.Vector3(0, -0.34, 0));
+  const lowerLegL = rig.addMesh('lowerLegL', kneeL, limbGeo(0.06, 0.3), mLeather, new THREE.Vector3(0, -0.15, 0));
+  const footL = rig.addJoint('footL', kneeL, new THREE.Vector3(0, -0.3, 0));
+  const footMeshL = rig.addMesh('footL', footL, box(0.09, 0.05, 0.16), mLeather, new THREE.Vector3(0, -0.02, 0.03));
+
+  const legR = rig.addJoint('legR', pelvis, new THREE.Vector3(0.1, -0.05, 0));
+  const upperLegR = rig.addMesh('upperLegR', legR, limbGeo(0.075, 0.34), mCloth, new THREE.Vector3(0, -0.17, 0));
+  const kneeR = rig.addJoint('kneeR', legR, new THREE.Vector3(0, -0.34, 0));
+  const lowerLegR = rig.addMesh('lowerLegR', kneeR, limbGeo(0.06, 0.3), mLeather, new THREE.Vector3(0, -0.15, 0));
+  const footR = rig.addJoint('footR', kneeR, new THREE.Vector3(0, -0.3, 0));
+  const footMeshR = rig.addMesh('footR', footR, box(0.09, 0.05, 0.16), mLeather, new THREE.Vector3(0, -0.02, 0.03));
+
+  // ---- 大氅 (披风) ----
+  const cloak = rig.addMesh('cloak', spine, new THREE.ConeGeometry(0.26, 0.7, 12, 1, true), mAccent, new THREE.Vector3(0, -0.05, -0.18));
+  cloak.rotation.x = 0.35;
+  cloak.scale.set(1.0, 1.0, 0.55);
+
+  // ---- 剑 ----
+  const sword = rig.addMesh('sword', handR, new THREE.Group(), null, new THREE.Vector3(0, 0, 0));
+  // 用 group 替代，实际几何挂到 swordGroup
+  const swordGroup = new THREE.Group();
+  swordGroup.name = 'swordGroup';
+  handR.add(swordGroup);
+  // 刀身
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.025, 0.95), mBlade);
+  blade.position.set(0, 0, 0.48);
+  blade.castShadow = true;
+  swordGroup.add(blade);
+  const edge = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.026, 0.95), mBladeEdge);
+  edge.position.set(0.022, 0, 0.48);
+  swordGroup.add(edge);
+  // 护手
+  const guard = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.03, 0.05), mGold);
+  guard.position.set(0, 0, 0.05);
+  swordGroup.add(guard);
+  // 柄
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.025, 0.16, 8), mLeather);
+  handle.rotation.x = Math.PI / 2;
+  handle.position.set(0, 0, -0.06);
+  swordGroup.add(handle);
+  // 柄尾
+  const pommel = new THREE.Mesh(new THREE.SphereGeometry(0.032, 10, 8), mGold);
+  pommel.position.set(0, 0, -0.15);
+  swordGroup.add(pommel);
+  rig.meshes.sword = swordGroup;
+  rig.swordGroup = swordGroup;
+
+  // ---- 拳套/配饰 ----
+  const shoulderGuardL = rig.addMesh('shoulderGuardL', shoulderL, new THREE.SphereGeometry(0.075, 10, 8), mGold, new THREE.Vector3(0, 0.02, 0));
+  shoulderGuardL.scale.set(1.1, 0.6, 1.0);
+  const shoulderGuardR = rig.addMesh('shoulderGuardR', shoulderR, new THREE.SphereGeometry(0.075, 10, 8), mGold, new THREE.Vector3(0, 0.02, 0));
+  shoulderGuardR.scale.set(1.1, 0.6, 1.0);
+
+  // ---- 光晕 (受击/处决) ----
+  const glow = rig.addMesh('glow', chest, sphere(0.55, 16), mGlow, new THREE.Vector3(0, 0.05, 0));
+  glow.renderOrder = 2;
+
+  // flashMats
+  rig.flashMats = [mSkin, mCloth, mAccent, mGold, mHair, mLeather, mBlade];
+
+  // 初始姿态
+  rig.root.position.y = 0;
+  // 默认站姿
+  rig.joints.armL.rotation.set(0.15, 0, -0.18);
+  rig.joints.armR.rotation.set(0.15, 0, 0.18);
+  rig.joints.elbowL.rotation.set(0.35, 0, 0);
+  rig.joints.elbowR.rotation.set(0.35, 0, 0);
+  rig.joints.legL.rotation.set(0, 0, 0.05);
+  rig.joints.legR.rotation.set(0, 0, -0.05);
 
   return rig;
 }
 
 /* =========================================================
-   敌人 · 山贼 / 悍匪 / 血衣楼主
+   敌人建模
    ========================================================= */
 
-const ENEMY_PALETTES = {
-  grunt: {
-    robe: 0x3b3024,
-    sleeve: 0x46382a,
-    pants: 0x1d1814,
-    boots: 0x120f0d,
-    belt: 0x9a7a38,
-    ribbon: 0xb08d42,
-    lapel: 0xa59a84,
-    skin: 0xc99b77,
-    hair: 0x0e0d0c,
-    mask: 0x1a1512,
-    band: 0xb24232,
-    blade: 0xaab3ba,
-    glow: 0x2a2a2a,
-    bladeEmissive: 0x000000,
-    bladeEmissiveIntensity: 0,
-    trim: 0x8a6c38,
-  },
-  blade: {
-    robe: 0x2a2238,
-    sleeve: 0x352a47,
-    pants: 0x15121d,
-    boots: 0x0d0b12,
-    belt: 0x9c2f2a,
-    ribbon: 0xa4362e,
-    lapel: 0xd0c4ae,
-    skin: 0xc39a7a,
-    hair: 0x0a090b,
-    mask: 0x521d22,
-    band: 0x8c2420,
-    blade: 0xb8c2c9,
-    glow: 0x331111,
-    bladeEmissive: 0x000000,
-    bladeEmissiveIntensity: 0,
-    trim: 0x8f2d26,
-  },
-  boss: {
-    robe: 0x3a1215,
-    sleeve: 0x4a1719,
-    pants: 0x160b0d,
-    boots: 0x0d0708,
-    belt: 0xb68b4d,
-    ribbon: 0x8f1a1c,
-    lapel: 0xd8b06e,
-    skin: 0xbf8f77,
-    hair: 0x0b090a,
-    mask: 0x8e1f1b,
-    band: 0xd4a45c,
-    blade: 0x858d95,
-    glow: 0xff3b1f,
-    bladeEmissive: 0x9a1a0c,
-    bladeEmissiveIntensity: 0.75,
-    trim: 0xd4a45c,
-  },
-};
-
-export function createEnemyRig(kind = 'grunt') {
-  const p = ENEMY_PALETTES[kind] || ENEMY_PALETTES.grunt;
+export function createEnemyRig(kind) {
+  const rig = new Rig();
   const isBoss = kind === 'boss';
+  const isBlade = kind === 'blade';
+  const s = isBoss ? BOSS_SCALE : isBlade ? ENEMY_SCALE_BLADE : ENEMY_SCALE_GRUNT;
+  rig.root.scale.setScalar(s);
+  rig.isBoss = isBoss;
+  rig.kind = kind;
 
-  const mats = {
-    robe: mat(p.robe, { roughness: 0.88, emissive: isBoss ? 0x2a0809 : 0x000000, emissiveIntensity: isBoss ? 0.4 : 0 }),
-    robeCloth: mat(p.robe, { roughness: 0.92, side: THREE.DoubleSide }),
-    skirt: mat(p.robe, { roughness: 0.92, side: THREE.DoubleSide }),
-    sleeve: mat(p.sleeve, { roughness: 0.86 }),
-    sleeveCloth: mat(p.sleeve, { roughness: 0.92, side: THREE.DoubleSide }),
-    pants: mat(p.pants, { roughness: 0.9 }),
-    boots: mat(p.boots, { roughness: 0.75 }),
-    bootTrim: mat(p.trim, { roughness: 0.6, emissive: isBoss ? 0x5a3a12 : 0x000000, emissiveIntensity: isBoss ? 0.3 : 0 }),
-    lapel: mat(p.lapel, { roughness: 0.9, emissive: isBoss ? 0x6a4318 : 0x000000, emissiveIntensity: isBoss ? 0.32 : 0 }),
-    belt: mat(p.belt, { roughness: 0.7, emissive: isBoss ? 0x4a3412 : 0x000000, emissiveIntensity: isBoss ? 0.3 : 0 }),
-    ribbon: mat(p.ribbon, { roughness: 0.72, side: THREE.DoubleSide }),
-    skirtTrim: mat(p.trim, { roughness: 0.55, metalness: 0.3, emissive: isBoss ? 0x5a3a12 : 0x000000, emissiveIntensity: isBoss ? 0.3 : 0 }),
-    skin: mat(p.skin, { roughness: 0.78 }),
-    hair: mat(p.hair, { roughness: 0.6 }),
-    mask: mat(p.mask, { roughness: 0.92 }),
-    band: mat(p.band, { roughness: 0.8 }),
-    blade: mat(p.blade, {
-      roughness: 0.32,
-      metalness: 0.82,
-      emissive: p.bladeEmissive,
-      emissiveIntensity: p.bladeEmissiveIntensity,
-    }),
-    glow: new THREE.MeshBasicMaterial({ color: p.glow, toneMapped: false }),
-    guard: mat(isBoss ? 0xc7a25f : 0x6f6657, { roughness: 0.4, metalness: isBoss ? 0.75 : 0.45, emissive: isBoss ? 0x4a3412 : 0x000000, emissiveIntensity: isBoss ? 0.38 : 0 }),
-    grip: mat(0x261a17, { roughness: 0.85 }),
-  };
+  const mSkin = mat(isBoss ? 0xc9a07a : 0xc8a07a, { roughness: 0.62 });
+  const mCloth = mat(isBoss ? 0x3a1a1a : isBlade ? 0x2a2a30 : 0x3a2e24, { roughness: 0.82 });
+  const mClothInner = mat(isBoss ? 0x5a2222 : 0x3a3a42, { roughness: 0.8 });
+  const mAccent = mat(isBoss ? 0x8b1a1a : isBlade ? 0x6a4a3a : 0x5a4a3a, { roughness: 0.7 });
+  const mGold = mat(isBoss ? 0xd4a35a : 0xa89060, { roughness: 0.4, metalness: 0.3 });
+  const mHair = mat(isBoss ? 0x2a1a1a : 0x1a1a22, { roughness: 0.9 });
+  const mLeather = mat(0x2a1e14, { roughness: 0.75 });
+  const mBlade = mat(isBoss ? 0xe0c090 : 0xb8c0cc, { roughness: 0.25, metalness: 0.85 });
+  const mBladeEdge = mat(0xffffff, { roughness: 0.15, metalness: 0.95, emissive: 0xffaa66, emissiveIntensity: isBoss ? 0.35 : 0.12 });
+  const mGlow = mat(isBoss ? 0xff3a1a : 0xff7a3a, { roughness: 0.4, emissive: isBoss ? 0xff3a1a : 0xff7a3a, emissiveIntensity: 0.0, transparent: true, opacity: 0.0 });
 
-  const rig = buildBaseRig(mats, {
-    armOpts: {
-      cuffTrim: isBoss ? mats.guard : null,
-      shoulderTrim: isBoss ? mats.guard : null,
-      shoulderX: isBoss ? 0.42 : 0.38,
-    },
-  });
+  rig.mats = { skin: mSkin, cloth: mCloth, accent: mAccent, gold: mGold, hair: mHair, blade: mBlade, glow: mGlow };
 
-  // 头巾 / 面罩
-  const head = rig.head;
-  addMesh(head, new THREE.SphereGeometry(0.248, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.56), mats.hair, 0, 0.015, -0.005);
-  addMesh(head, new THREE.BoxGeometry(0.43, 0.085, 0.12), mats.mask, 0, -0.085, 0.17);
-  addMesh(head, new THREE.BoxGeometry(0.45, 0.055, 0.3), mats.band, 0, 0.11, 0.055);
-
-  // 头巾飘带
-  const bandTails = [];
-  for (const side of [-1, 1]) {
-    const t = new THREE.Group();
-    t.position.set(side * 0.08, 0.1, -0.22);
-    addMesh(t, boxGeo(0.07, 0.46, 0.02, -0.23), mats.band);
-    t.rotation.z = side * 0.16;
-    head.add(t);
-    bandTails.push(t);
-  }
-  rig.extra.bandTails = bandTails;
-
+  const s2 = s;
+  // 胯
+  const pelvis = rig.addJoint('pelvis', null, new THREE.Vector3(0, 0.9, 0));
+  rig.addMesh('pelvis', pelvis, new THREE.SphereGeometry(0.16, 12, 10), mCloth, new THREE.Vector3(0, 0, 0)).scale.set(1.15, 0.7, 0.95);
+  // 脊柱
+  const spine = rig.addJoint('spine', pelvis, new THREE.Vector3(0, 0.18, 0));
+  rig.addMesh('spine', spine, new THREE.CylinderGeometry(0.13, 0.15, 0.34, 10), mCloth, new THREE.Vector3(0, 0.17, 0));
+  const chest = rig.addJoint('chest', spine, new THREE.Vector3(0, 0.34, 0));
+  rig.addMesh('chest', chest, new THREE.SphereGeometry(0.19, 14, 12), mCloth, new THREE.Vector3(0, 0.05, 0)).scale.set(1.1, 1.05, 0.9);
+  // 肩膀
+  const shoulderL = rig.addJoint('shoulderL', chest, new THREE.Vector3(-0.2, 0.22, 0));
+  const shoulderR = rig.addJoint('shoulderR', chest, new THREE.Vector3(0.2, 0.22, 0));
+  // 脖子头
+  const neck = rig.addJoint('neck', chest, new THREE.Vector3(0, 0.26, 0));
+  rig.addMesh('neck', neck, new THREE.CylinderGeometry(0.055, 0.07, 0.16, 8), mSkin, new THREE.Vector3(0, 0.08, 0));
+  const head = rig.addJoint('head', neck, new THREE.Vector3(0, 0.18, 0));
+  rig.addMesh('head', head, new THREE.SphereGeometry(0.15, 16, 14), mSkin, new THREE.Vector3(0, 0.02, 0)).scale.set(1.0, 1.05, 1.0);
+  rig.addMesh('hairTop', head, new THREE.SphereGeometry(0.155, 14, 12), mHair, new THREE.Vector3(0, 0.05, -0.02)).scale.set(1.02, 0.7, 1.05);
+  rig.addMesh('hairBack', head, new THREE.ConeGeometry(0.11, 0.34, 10), mHair, new THREE.Vector3(0, -0.05, -0.12)).rotation.x = 0.25;
   if (isBoss) {
-    // 鬼面与赤目
-    const mask = addMesh(head, new THREE.CylinderGeometry(0.205, 0.185, 0.28, 8, 1, false, Math.PI * 0.15, Math.PI * 0.7), mats.mask, 0, -0.015, 0.155);
-    mask.rotation.x = 0.05;
-    const eyeGeo = new THREE.SphereGeometry(0.032, 8, 6);
-    for (const side of [-1, 1]) {
-      addMesh(head, eyeGeo, mats.glow, side * 0.085, 0.055, 0.228, false);
-    }
-    // 金冠
-    const crown = addMesh(head, new THREE.CylinderGeometry(0.1, 0.15, 0.24, 6, 1, true), mats.guard, 0, 0.3, 0);
-    crown.rotation.y = 0.3;
-    addMesh(head, new THREE.SphereGeometry(0.055, 8, 6), mats.glow, 0, 0.43, 0, false);
-    rig.extra.eyeMats = [mats.glow];
-
-    // 血袍大氅
-    const capeGroup = new THREE.Group();
-    capeGroup.position.set(0, 0.67, -0.2);
-    const capeGeo = new THREE.PlaneGeometry(0.98, 1.78, 1, 5);
-    capeGeo.translate(0, -0.89, 0);
-    const cape = addMesh(capeGroup, capeGeo, mats.ribbon);
-    cape.castShadow = true;
-    rig.upper.add(capeGroup);
-    rig.extra.cape = capeGroup;
-    rig.extra.capeMesh = cape;
-
-    // 肩甲
-    for (const side of [-1, 1]) {
-      const pad = addMesh(rig.upper, new THREE.SphereGeometry(0.18, 8, 6), mats.guard, side * 0.42, 0.67, 0);
-      pad.scale.set(1.25, 0.55, 1.05);
-      rig.upper.add(pad);
-    }
-  } else {
-    // 普通敌人的蒙面眼神
-    const eyeMat = new THREE.MeshBasicMaterial({ color: 0x17110d, toneMapped: false });
-    for (const side of [-1, 1]) {
-      addMesh(head, new THREE.SphereGeometry(0.022, 6, 5), eyeMat, side * 0.075, 0.075, 0.218, false);
-    }
+    // Boss 头冠
+    const crown = rig.addMesh('crown', head, new THREE.ConeGeometry(0.12, 0.22, 6), mGold, new THREE.Vector3(0, 0.18, 0));
+    crown.rotation.x = Math.PI;
   }
 
-  // 兵器
-  const saber = createSaber({
-    length: isBoss ? 1.82 : kind === 'blade' ? 1.45 : 1.28,
-    width: isBoss ? 0.25 : kind === 'blade' ? 0.21 : 0.18,
-    bladeMat: mats.blade,
-    guardMat: mats.guard,
-    gripMat: mats.grip,
-    glowMat: isBoss ? mats.glow : null,
-  });
-  saber.position.set(0, -0.44, 0.02);
-  rig.elbowR.add(saber);
-  rig.weapon = saber;
-  rig.sword = saber;
+  // 手臂
+  const armL = rig.addJoint('armL', shoulderL, new THREE.Vector3(0, 0, 0));
+  rig.addMesh('upperArmL', armL, limbGeo(0.055, 0.26), mCloth, new THREE.Vector3(0, -0.13, 0));
+  const elbowL = rig.addJoint('elbowL', armL, new THREE.Vector3(0, -0.26, 0));
+  rig.addMesh('lowerArmL', elbowL, limbGeo(0.045, 0.24), mSkin, new THREE.Vector3(0, -0.12, 0));
+  const handL = rig.addJoint('handL', elbowL, new THREE.Vector3(0, -0.24, 0));
+  rig.addMesh('handL', handL, sphere(0.05, 10), mSkin, new THREE.Vector3(0, 0, 0));
 
-  rig.flashMats = [mats.robe, mats.sleeve, mats.skin, mats.pants, mats.skirt];
+  const armR = rig.addJoint('armR', shoulderR, new THREE.Vector3(0, 0, 0));
+  rig.addMesh('upperArmR', armR, limbGeo(0.055, 0.26), mCloth, new THREE.Vector3(0, -0.13, 0));
+  const elbowR = rig.addJoint('elbowR', armR, new THREE.Vector3(0, -0.26, 0));
+  rig.addMesh('lowerArmR', elbowR, limbGeo(0.045, 0.24), mSkin, new THREE.Vector3(0, -0.12, 0));
+  const handR = rig.addJoint('handR', elbowR, new THREE.Vector3(0, -0.24, 0));
+  rig.addMesh('handR', handR, sphere(0.05, 10), mSkin, new THREE.Vector3(0, 0, 0));
+
+  // 腿
+  const legL = rig.addJoint('legL', pelvis, new THREE.Vector3(-0.1, -0.05, 0));
+  rig.addMesh('upperLegL', legL, limbGeo(0.075, 0.34), mCloth, new THREE.Vector3(0, -0.17, 0));
+  const kneeL = rig.addJoint('kneeL', legL, new THREE.Vector3(0, -0.34, 0));
+  rig.addMesh('lowerLegL', kneeL, limbGeo(0.06, 0.3), mLeather, new THREE.Vector3(0, -0.15, 0));
+  const footL = rig.addJoint('footL', kneeL, new THREE.Vector3(0, -0.3, 0));
+  rig.addMesh('footL', footL, box(0.09, 0.05, 0.16), mLeather, new THREE.Vector3(0, -0.02, 0.03));
+
+  const legR = rig.addJoint('legR', pelvis, new THREE.Vector3(0.1, -0.05, 0));
+  rig.addMesh('upperLegR', legR, limbGeo(0.075, 0.34), mCloth, new THREE.Vector3(0, -0.17, 0));
+  const kneeR = rig.addJoint('kneeR', legR, new THREE.Vector3(0, -0.34, 0));
+  rig.addMesh('lowerLegR', kneeR, limbGeo(0.06, 0.3), mLeather, new THREE.Vector3(0, -0.15, 0));
+  const footR = rig.addJoint('footR', kneeR, new THREE.Vector3(0, -0.3, 0));
+  rig.addMesh('footR', footR, box(0.09, 0.05, 0.16), mLeather, new THREE.Vector3(0, -0.02, 0.03));
+
+  // 大氅 (敌人也有)
+  rig.addMesh('cloak', spine, new THREE.ConeGeometry(0.26, 0.7, 12, 1, true), mAccent, new THREE.Vector3(0, -0.05, -0.18)).rotation.x = 0.35;
+  // 缩放 handled by scale
+
+  // 剑 (敌人也持剑)
+  const swordGroup = new THREE.Group();
+  swordGroup.name = 'swordGroup';
+  rig.joints.handR.add(swordGroup);
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.025, isBoss ? 1.25 : 0.9), mBlade);
+  blade.position.set(0, 0, (isBoss ? 1.25 : 0.9) / 2);
+  blade.castShadow = true;
+  swordGroup.add(blade);
+  const edge = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.026, isBoss ? 1.25 : 0.9), mBladeEdge);
+  edge.position.set(0.022, 0, (isBoss ? 1.25 : 0.9) / 2);
+  swordGroup.add(edge);
+  const guard = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.03, 0.05), mGold);
+  guard.position.set(0, 0, 0.05);
+  swordGroup.add(guard);
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.025, 0.16, 8), mLeather);
+  handle.rotation.x = Math.PI / 2;
+  handle.position.set(0, 0, -0.06);
+  swordGroup.add(handle);
+  const pommel = new THREE.Mesh(new THREE.SphereGeometry(0.032, 10, 8), mGold);
+  pommel.position.set(0, 0, -0.15);
+  swordGroup.add(pommel);
+  rig.meshes.sword = swordGroup;
+  rig.swordGroup = swordGroup;
+
+  rig.flashMats = [mSkin, mCloth, mAccent, mGold, mHair, mLeather, mBlade];
+
+  // 默认站姿
+  rig.joints.armL.rotation.set(0.15, 0, -0.18);
+  rig.joints.armR.rotation.set(0.15, 0, 0.18);
+  rig.joints.elbowL.rotation.set(0.35, 0, 0);
+  rig.joints.elbowR.rotation.set(0.35, 0, 0);
+  rig.joints.legL.rotation.set(0, 0, 0.05);
+  rig.joints.legR.rotation.set(0, 0, -0.05);
 
   return rig;
 }
 
 /* =========================================================
-   姿态与动画
+   动作系统（关键帧 + 缓动 + 过渡 + 衣料跟随）
    ========================================================= */
 
+// 默认姿态（所有关节的 Euler 角），作为所有招式的基准与过渡起点
 const DEFAULT_POSE = {
-  twist: 0,
-  lean: 0.02,
-  roll: 0,
-  y: 0,
-  aRx: -0.42,
-  aRy: 0,
-  aRz: 0.24,
-  eR: -0.85,
-  aLx: 0.06,
-  aLy: 0,
-  aLz: -0.14,
-  eL: -0.34,
-  headY: 0,
-  legL: 0.05,
-  legR: -0.05,
+  pelvis: { x: 0, y: 0, z: 0 },
+  spine: { x: 0, y: 0, z: 0 },
+  chest: { x: 0, y: 0, z: 0 },
+  neck: { x: 0, y: 0, z: 0 },
+  head: { x: 0, y: 0, z: 0 },
+  armL: { x: 0.15, y: 0, z: -0.18 },
+  elbowL: { x: 0.35, y: 0, z: 0 },
+  handL: { x: 0, y: 0, z: 0 },
+  armR: { x: 0.15, y: 0, z: 0.18 },
+  elbowR: { x: 0.35, y: 0, z: 0 },
+  handR: { x: 0, y: 0, z: 0 },
+  legL: { x: 0, y: 0, z: 0.05 },
+  kneeL: { x: 0, y: 0, z: 0 },
+  footL: { x: 0, y: 0, z: 0 },
+  legR: { x: 0, y: 0, z: -0.05 },
+  kneeR: { x: 0, y: 0, z: 0 },
+  footR: { x: 0, y: 0, z: 0 },
+  // 额外：躯干整体倾斜/压低/扭转
+  spineX: 0, spineY: 0, spineZ: 0,
+  pelvisX: 0, pelvisY: 0, pelvisZ: 0,
+  chestX: 0, chestY: 0, chestZ: 0,
+  // 模型整体位移（用于下蹲/跃起）
+  modelY: 0,
+  modelZ: 0,
+  modelX: 0,
+  // 肩膀反向扭转（与胯对立）
+  shoulderTwist: 0,
+  // 头部微调
+  headX: 0, headY: 0, headZ: 0,
+  // 衣料/大氅/马尾/发带的阻尼跟随相位
+  cloakLag: 0,
+  hairLag: 0,
+  // 左右手额外偏移
+  handLX: 0, handLY: 0, handLZ: 0,
+  handRX: 0, handRY: 0, handRZ: 0,
+  // 脚尖朝向
+  footLX: 0, footLY: 0, footLZ: 0,
+  footRX: 0, footRY: 0, footRZ: 0,
+  // 膝盖弯曲
+  kneeLX: 0, kneeRX: 0,
+  // 剑尖朝向微调
+  swordPitch: 0,
+  swordYaw: 0,
 };
+
+// 缓动函数
+function easeLinear(t) { return t; }
+function easeIn(t) { return t * t; }
+function easeOut(t) { return 1 - (1 - t) * (1 - t); }
+function easeInOut(t) { return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; }
+function easeOut4(t) { return 1 - Math.pow(1 - t, 4); }
+function easeIn4(t) { return t * t * t * t; }
+function easeOutBack(t) {
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+}
+function easeInOutBack(t) {
+  const c1 = 1.70158;
+  const c2 = c1 * 1.525;
+  if (t < 0.5) return (Math.pow(2 * t, 2) * ((c2 + 1) * 2 * t - c2)) / 2;
+  return (Math.pow(2 * t - 2, 2) * ((c2 + 1) * (t * 2 - 2) + c2) + 2) / 2;
+}
+function easeOutElastic(t) {
+  const c4 = (2 * Math.PI) / 3;
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  return Math.pow(2, -10 * t) * Math.sin((t * 10 - 0.75) * c4) + 1;
+}
+
+const EASES = {
+  linear: easeLinear,
+  in: easeIn,
+  out: easeOut,
+  inOut: easeInOut,
+  out4: easeOut4,
+  in4: easeIn4,
+  outBack: easeOutBack,
+  inOutBack: easeInOutBack,
+  elastic: easeOutElastic,
+};
+
+function pickEase(name) { return EASES[name] || easeInOut; }
+
+// 关键帧插值：给定关键帧数组 [{t, pose, ease}], 返回在 progress 处的混合姿态
+function sampleKeyframes(kfs, progress) {
+  // progress 0..1
+  const p = Math.max(0, Math.min(1, progress));
+  // 找到区间
+  let i = 0;
+  while (i < kfs.length - 2 && p > kfs[i + 1].t) i++;
+  const a = kfs[i];
+  const b = kfs[Math.min(i + 1, kfs.length - 1)];
+  if (a === b) return a.pose;
+  const span = b.t - a.t;
+  const local = span > 0 ? (p - a.t) / span : 0;
+  const e = pickEase(b.ease || 'inOut')(Math.max(0, Math.min(1, local)));
+  return blendPose(a.pose, b.pose, e);
+}
+
+function blendPose(a, b, t) {
+  const out = {};
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  for (const k of keys) {
+    const va = a[k], vb = b[k];
+    if (typeof va === 'number' && typeof vb === 'number') {
+      out[k] = va + (vb - va) * t;
+    } else if (va && vb && typeof va === 'object') {
+      out[k] = { x: va.x + (vb.x - va.x) * t, y: va.y + (vb.y - va.y) * t, z: va.z + (vb.z - va.z) * t };
+    } else {
+      out[k] = vb != null ? vb : va;
+    }
+  }
+  return out;
+}
+
+// 深拷贝姿态
+function clonePose(p) { return JSON.parse(JSON.stringify(p)); }
+
+// 把姿态应用到 rig
+function applyPose(rig, pose, opts = {}) {
+  const P = pose || {};
+  const get = (k, d = 0) => (P[k] != null ? P[k] : d);
+  const getV = (k, d = { x: 0, y: 0, z: 0 }) => (P[k] ? P[k] : d);
+
+  // 关节旋转
+  const setRot = (name, v) => {
+    const j = rig.joints[name];
+    if (!j) return;
+    const r = v || { x: 0, y: 0, z: 0 };
+    j.rotation.set(r.x || 0, r.y || 0, r.z || 0);
+  };
+
+  setRot('pelvis', getV('pelvis'));
+  setRot('spine', getV('spine'));
+  setRot('chest', getV('chest'));
+  setRot('neck', getV('neck'));
+  setRot('head', getV('head'));
+  setRot('armL', getV('armL'));
+  setRot('elbowL', getV('elbowL'));
+  setRot('handL', getV('handL'));
+  setRot('armR', getV('armR'));
+  setRot('elbowR', getV('elbowR'));
+  setRot('handR', getV('handR'));
+  setRot('legL', getV('legL'));
+  setRot('kneeL', getV('kneeL'));
+  setRot('footL', getV('footL'));
+  setRot('legR', getV('legR'));
+  setRot('kneeR', getV('kneeR'));
+  setRot('footR', getV('footR'));
+
+  // 躯干整体偏移（叠加到关节旋转）
+  rig.joints.spine.rotation.x += get('spineX', 0);
+  rig.joints.spine.rotation.y += get('spineY', 0);
+  rig.joints.spine.rotation.z += get('spineZ', 0);
+  rig.joints.pelvis.rotation.x += get('pelvisX', 0);
+  rig.joints.pelvis.rotation.y += get('pelvisY', 0);
+  rig.joints.pelvis.rotation.z += get('pelvisZ', 0);
+  rig.joints.chest.rotation.x += get('chestX', 0);
+  rig.joints.chest.rotation.y += get('chestY', 0);
+  rig.joints.chest.rotation.z += get('chestZ', 0);
+
+  // 肩膀反向扭转
+  const twist = get('shoulderTwist', 0);
+  rig.joints.shoulderL.rotation.y += twist;
+  rig.joints.shoulderR.rotation.y -= twist;
+
+  // 头部微调
+  rig.joints.head.rotation.x += get('headX', 0);
+  rig.joints.head.rotation.y += get('headY', 0);
+  rig.joints.head.rotation.z += get('headZ', 0);
+
+  // 膝盖弯曲叠加
+  rig.joints.kneeL.rotation.x += get('kneeLX', 0);
+  rig.joints.kneeR.rotation.x += get('kneeRX', 0);
+
+  // 脚尖朝向叠加
+  rig.joints.footL.rotation.x += get('footLX', 0);
+  rig.joints.footL.rotation.y += get('footLY', 0);
+  rig.joints.footL.rotation.z += get('footLZ', 0);
+  rig.joints.footR.rotation.x += get('footRX', 0);
+  rig.joints.footR.rotation.y += get('footRY', 0);
+  rig.joints.footR.rotation.z += get('footRZ', 0);
+
+  // 手部额外偏移（位置）
+  if (rig.meshes.handL) {
+    rig.meshes.handL.position.x = get('handLX', 0);
+    rig.meshes.handL.position.y = get('handLY', 0);
+    rig.meshes.handL.position.z = get('handLZ', 0);
+  }
+  if (rig.meshes.handR) {
+    rig.meshes.handR.position.x = get('handRX', 0);
+    rig.meshes.handR.position.y = get('handRY', 0);
+    rig.meshes.handR.position.z = get('handRZ', 0);
+  }
+
+  // 模型整体位移
+  rig.root.position.x = get('modelX', 0);
+  rig.root.position.y = 0.02 + get('modelY', 0);
+  rig.root.position.z = get('modelZ', 0);
+
+  // 剑尖微调
+  if (rig.swordGroup) {
+    rig.swordGroup.rotation.x = get('swordPitch', 0);
+    rig.swordGroup.rotation.y = get('swordYaw', 0);
+  }
+
+  // 大氅/马尾/发带阻尼跟随：用 cloakLag/hairLag 旋转 cloak 与 hairBack
+  if (rig.meshes.cloak) {
+    rig.meshes.cloak.rotation.x = 0.35 + get('cloakLag', 0) * 0.6;
+    rig.meshes.cloak.rotation.z = get('cloakLag', 0) * 0.25;
+  }
+  if (rig.meshes.hairBack) {
+    rig.meshes.hairBack.rotation.x = 0.25 + get('hairLag', 0) * 0.5;
+    rig.meshes.hairBack.rotation.z = get('hairLag', 0) * 0.2;
+  }
+  if (rig.meshes.hairBand) {
+    rig.meshes.hairBand.rotation.z = get('hairLag', 0) * 0.35;
+  }
+}
+
+/* ---------- 招式关键帧 ---------- */
+
+// 轻击第一式：横斩
+const KF_LIGHT1 = [
+  { t: 0.0, pose: { ...DEFAULT_POSE, armR: { x: 0.15, y: 0, z: 0.18 }, elbowR: { x: 0.35, y: 0, z: 0 }, spineX: 0, chestX: 0, pelvisX: 0, modelY: 0, cloakLag: 0, hairLag: 0, shoulderTwist: 0, headX: 0 }, ease: 'out' },
+  { t: 0.18, pose: { ...DEFAULT_POSE, armR: { x: -1.0, y: 0.4, z: 0.6 }, elbowR: { x: 0.55, y: 0, z: 0 }, spineX: -0.18, spineY: -0.25, spineZ: 0.12, chestX: -0.12, pelvisX: 0.08, pelvisY: -0.18, modelY: 0.02, cloakLag: -0.35, hairLag: -0.25, shoulderTwist: -0.4, headX: -0.1, headY: -0.15, swordPitch: -0.2 }, ease: 'out4' },
+  { t: 0.42, pose: { ...DEFAULT_POSE, armR: { x: 0.35, y: -0.6, z: -0.9 }, elbowR: { x: 0.15, y: 0, z: 0 }, spineX: 0.22, spineY: 0.55, spineZ: -0.15, chestX: 0.18, pelvisX: -0.06, pelvisY: 0.35, modelY: -0.01, cloakLag: 0.55, hairLag: 0.4, shoulderTwist: 0.5, headX: 0.08, headY: 0.2, swordPitch: 0.3 }, ease: 'out' },
+  { t: 0.7, pose: { ...DEFAULT_POSE, armR: { x: 0.25, y: -0.2, z: -0.3 }, elbowR: { x: 0.3, y: 0, z: 0 }, spineX: 0.05, spineY: 0.12, chestX: 0.04, pelvisY: 0.06, cloakLag: 0.18, hairLag: 0.12, shoulderTwist: 0.12, headX: 0.02 }, ease: 'out' },
+  { t: 1.0, pose: { ...DEFAULT_POSE, cloakLag: 0.04, hairLag: 0.02, shoulderTwist: 0.02 }, ease: 'out' },
+];
+
+// 轻击第二式：逆撩
+const KF_LIGHT2 = [
+  { t: 0.0, pose: { ...DEFAULT_POSE, armR: { x: 0.25, y: -0.2, z: -0.3 }, elbowR: { x: 0.3, y: 0, z: 0 }, spineY: 0.12, cloakLag: 0.18, hairLag: 0.12, shoulderTwist: 0.12 }, ease: 'out' },
+  { t: 0.16, pose: { ...DEFAULT_POSE, armR: { x: 0.45, y: 0.6, z: -0.5 }, elbowR: { x: 0.85, y: 0, z: 0 }, spineX: 0.12, spineY: 0.35, chestX: 0.1, pelvisY: 0.2, modelY: 0.03, cloakLag: 0.3, hairLag: 0.22, shoulderTwist: 0.35, headX: 0.06, headY: 0.15, swordPitch: 0.5 }, ease: 'out4' },
+  { t: 0.4, pose: { ...DEFAULT_POSE, armR: { x: -1.1, y: -0.5, z: 0.85 }, elbowR: { x: 0.2, y: 0, z: 0 }, spineX: -0.25, spineY: -0.45, chestX: -0.18, pelvisY: -0.25, modelY: -0.02, cloakLag: -0.6, hairLag: -0.45, shoulderTwist: -0.55, headX: -0.1, headY: -0.2, swordPitch: -0.4 }, ease: 'out' },
+  { t: 0.68, pose: { ...DEFAULT_POSE, armR: { x: 0.1, y: -0.1, z: 0.1 }, elbowR: { x: 0.3, y: 0, z: 0 }, spineX: 0.04, spineY: 0.06, cloakLag: 0.12, hairLag: 0.08, shoulderTwist: 0.08 }, ease: 'out' },
+  { t: 1.0, pose: { ...DEFAULT_POSE, cloakLag: 0.03, hairLag: 0.02 }, ease: 'out' },
+];
+
+// 轻击第三式：重斩
+const KF_LIGHT3 = [
+  { t: 0.0, pose: { ...DEFAULT_POSE, armR: { x: 0.1, y: -0.1, z: 0.1 }, elbowR: { x: 0.3, y: 0, z: 0 }, cloakLag: 0.03 }, ease: 'out' },
+  { t: 0.22, pose: { ...DEFAULT_POSE, armR: { x: -1.35, y: 0.15, z: 0.1 }, elbowR: { x: 0.6, y: 0, z: 0 }, spineX: -0.42, spineY: -0.1, chestX: -0.28, pelvisX: 0.18, pelvisY: -0.08, modelY: 0.06, cloakLag: -0.45, hairLag: -0.3, shoulderTwist: -0.5, headX: -0.15, headY: -0.08, swordPitch: -0.7 }, ease: 'outBack' },
+  { t: 0.55, pose: { ...DEFAULT_POSE, armR: { x: 1.25, y: -0.3, z: -0.2 }, elbowR: { x: 0.12, y: 0, z: 0 }, spineX: 0.55, spineY: 0.18, chestX: 0.38, pelvisX: -0.22, pelvisY: 0.12, modelY: -0.06, cloakLag: 0.75, hairLag: 0.55, shoulderTwist: 0.6, headX: 0.18, headY: 0.1, swordPitch: 0.6 }, ease: 'out4' },
+  { t: 0.78, pose: { ...DEFAULT_POSE, armR: { x: 0.4, y: -0.15, z: -0.1 }, elbowR: { x: 0.28, y: 0, z: 0 }, spineX: 0.12, spineY: 0.06, chestX: 0.08, cloakLag: 0.22, hairLag: 0.15, shoulderTwist: 0.15 }, ease: 'out' },
+  { t: 1.0, pose: { ...DEFAULT_POSE, cloakLag: 0.05, hairLag: 0.03 }, ease: 'out' },
+];
+
+// 重击（破空剑气）起手
+const KF_HEAVY = [
+  { t: 0.0, pose: { ...DEFAULT_POSE, armR: { x: 0.15, y: 0, z: 0.18 }, elbowR: { x: 0.35, y: 0, z: 0 } }, ease: 'out' },
+  { t: 0.18, pose: { ...DEFAULT_POSE, armR: { x: -1.5, y: 0.25, z: 0.15 }, elbowR: { x: 0.7, y: 0, z: 0 }, spineX: -0.5, spineY: -0.15, chestX: -0.32, pelvisX: 0.22, pelvisY: -0.1, modelY: 0.08, cloakLag: -0.5, hairLag: -0.35, shoulderTwist: -0.6, headX: -0.18, headY: -0.1, swordPitch: -0.8 }, ease: 'outBack' },
+  { t: 0.45, pose: { ...DEFAULT_POSE, armR: { x: 1.35, y: -0.4, z: -0.25 }, elbowR: { x: 0.15, y: 0, z: 0 }, spineX: 0.6, spineY: 0.2, chestX: 0.4, pelvisX: -0.25, pelvisY: 0.15, modelY: -0.08, cloakLag: 0.85, hairLag: 0.6, shoulderTwist: 0.7, headX: 0.2, headY: 0.12, swordPitch: 0.7 }, ease: 'out4' },
+  { t: 0.72, pose: { ...DEFAULT_POSE, armR: { x: 0.35, y: -0.15, z: -0.1 }, elbowR: { x: 0.3, y: 0, z: 0 }, spineX: 0.1, spineY: 0.05, chestX: 0.06, cloakLag: 0.2, hairLag: 0.12, shoulderTwist: 0.12 }, ease: 'out' },
+  { t: 1.0, pose: { ...DEFAULT_POSE, cloakLag: 0.04, hairLag: 0.02 }, ease: 'out' },
+];
+
+// 处决终结
+const KF_EXEC = [
+  { t: 0.0, pose: { ...DEFAULT_POSE }, ease: 'out' },
+  { t: 0.15, pose: { ...DEFAULT_POSE, armR: { x: -1.6, y: 0.3, z: 0.2 }, elbowR: { x: 0.65, y: 0, z: 0 }, spineX: -0.55, spineY: -0.2, chestX: -0.35, pelvisX: 0.25, modelY: 0.1, cloakLag: -0.6, hairLag: -0.4, shoulderTwist: -0.7, headX: -0.2, swordPitch: -0.9 }, ease: 'outBack' },
+  { t: 0.5, pose: { ...DEFAULT_POSE, armR: { x: 0.2, y: -0.8, z: -1.2 }, elbowR: { x: 0.1, y: 0, z: 0 }, spineX: 0.6, spineY: 0.35, chestX: 0.45, pelvisX: -0.3, pelvisY: 0.25, modelY: -0.12, cloakLag: 0.9, hairLag: 0.7, shoulderTwist: 0.8, headX: 0.25, swordPitch: 0.8 }, ease: 'out4' },
+  { t: 0.74, pose: { ...DEFAULT_POSE, armR: { x: -0.6, y: 0.4, z: 0.5 }, elbowR: { x: 0.5, y: 0, z: 0 }, spineX: -0.2, spineY: -0.1, chestX: -0.12, cloakLag: -0.25, hairLag: -0.18, shoulderTwist: -0.25 }, ease: 'out' },
+  { t: 1.0, pose: { ...DEFAULT_POSE, cloakLag: 0.03, hairLag: 0.02 }, ease: 'out' },
+];
+
+// 闪避
+function makeDodgePose(side, forward, progress) {
+  // side: -1..1 (左/右), forward: -1..1 (前/后)
+  const s = side;
+  const f = forward;
+  const t = progress;
+  // 压低→滑出→收势
+  const crouch = 1 - Math.abs(t - 0.35) * 2.2;
+  const cc = Math.max(0, Math.min(1, crouch));
+  const slide = Math.sin(t * Math.PI);
+  return {
+    ...DEFAULT_POSE,
+    pelvis: { x: 0.35 * cc, y: s * 0.15, z: 0 },
+    spine: { x: 0.25 * cc, y: s * 0.1, z: 0 },
+    chest: { x: 0.15 * cc, y: 0, z: 0 },
+    armL: { x: 0.6, y: 0, z: -0.6 * s },
+    elbowL: { x: 0.9, y: 0, z: 0 },
+    armR: { x: 0.6, y: 0, z: 0.6 * s },
+    elbowR: { x: 0.9, y: 0, z: 0 },
+    legL: { x: 0, y: 0, z: 0.05 + s * 0.15 },
+    legR: { x: 0, y: 0, z: -0.05 - s * 0.15 },
+    kneeL: { x: 0.6 * cc, y: 0, z: 0 },
+    kneeR: { x: 0.6 * cc, y: 0, z: 0 },
+    spineX: 0.3 * cc,
+    pelvisX: 0.2 * cc,
+    modelY: -0.18 * cc,
+    modelX: s * 0.05 * slide,
+    modelZ: f * 0.04 * slide,
+    cloakLag: -f * 0.6 * slide,
+    hairLag: -f * 0.4 * slide,
+    shoulderTwist: s * 0.3 * slide,
+    headX: -0.1 * cc,
+  };
+}
+
+// 受击/硬直
+function makeStaggerPose(dirSide, progress) {
+  const p = progress;
+  // 急仰回弹
+  const snap = Math.sin(p * Math.PI) * (1 - p * 0.4);
+  const settle = p * p;
+  return {
+    ...DEFAULT_POSE,
+    pelvis: { x: -0.25 * snap, y: dirSide * 0.12 * snap, z: 0 },
+    spine: { x: -0.35 * snap, y: dirSide * 0.18 * snap, z: 0 },
+    chest: { x: -0.2 * snap, y: dirSide * 0.1 * snap, z: 0 },
+    neck: { x: -0.1 * snap, y: 0, z: 0 },
+    head: { x: -0.15 * snap, y: dirSide * 0.12 * snap, z: 0 },
+    armL: { x: 0.35, y: 0, z: -0.4 + dirSide * 0.2 * snap },
+    elbowL: { x: 0.5, y: 0, z: 0 },
+    armR: { x: 0.35, y: 0, z: 0.4 - dirSide * 0.2 * snap },
+    elbowR: { x: 0.5, y: 0, z: 0 },
+    spineX: -0.35 * snap,
+    spineY: dirSide * 0.2 * snap,
+    chestX: -0.2 * snap,
+    chestY: dirSide * 0.12 * snap,
+    modelY: -0.06 * snap,
+    modelZ: -0.05 * snap,
+    cloakLag: 0.5 * snap,
+    hairLag: 0.4 * snap,
+    shoulderTwist: -dirSide * 0.25 * snap,
+    legL: { x: 0, y: 0, z: 0.05 + 0.08 * snap },
+    legR: { x: 0, y: 0, z: -0.05 - 0.08 * snap },
+  };
+}
+
+// 敌人攻击姿态
+const KF_ENEMY_SLASH = [
+  { t: 0.0, pose: { ...DEFAULT_POSE }, ease: 'out' },
+  { t: 0.3, pose: { ...DEFAULT_POSE, armR: { x: -1.0, y: 0.3, z: 0.4 }, elbowR: { x: 0.5, y: 0, z: 0 }, spineX: -0.25, spineY: -0.3, chestX: -0.15, pelvisY: -0.15, modelY: 0.04, cloakLag: -0.35, hairLag: -0.25, shoulderTwist: -0.4, headX: -0.1, swordPitch: -0.3 }, ease: 'out4' },
+  { t: 0.62, pose: { ...DEFAULT_POSE, armR: { x: 0.5, y: -0.5, z: -0.8 }, elbowR: { x: 0.2, y: 0, z: 0 }, spineX: 0.35, spineY: 0.45, chestX: 0.25, pelvisY: 0.25, modelY: -0.03, cloakLag: 0.6, hairLag: 0.45, shoulderTwist: 0.5, headX: 0.1, swordPitch: 0.4 }, ease: 'out' },
+  { t: 1.0, pose: { ...DEFAULT_POSE, cloakLag: 0.05, hairLag: 0.03 }, ease: 'out' },
+];
+
+const KF_BOSS_SLASH = [
+  { t: 0.0, pose: { ...DEFAULT_POSE }, ease: 'out' },
+  { t: 0.28, pose: { ...DEFAULT_POSE, armR: { x: -1.2, y: 0.2, z: 0.5 }, elbowR: { x: 0.6, y: 0, z: 0 }, spineX: -0.3, spineY: -0.25, chestX: -0.2, pelvisY: -0.18, modelY: 0.05, cloakLag: -0.4, hairLag: -0.3, shoulderTwist: -0.45, headX: -0.12, swordPitch: -0.4 }, ease: 'outBack' },
+  { t: 0.6, pose: { ...DEFAULT_POSE, armR: { x: 0.6, y: -0.6, z: -1.0 }, elbowR: { x: 0.15, y: 0, z: 0 }, spineX: 0.4, spineY: 0.5, chestX: 0.3, pelvisY: 0.3, modelY: -0.04, cloakLag: 0.7, hairLag: 0.5, shoulderTwist: 0.6, headX: 0.12, swordPitch: 0.5 }, ease: 'out4' },
+  { t: 1.0, pose: { ...DEFAULT_POSE, cloakLag: 0.06, hairLag: 0.04 }, ease: 'out' },
+];
+
+const KF_BOSS_DASH = [
+  { t: 0.0, pose: { ...DEFAULT_POSE, armR: { x: 0.4, y: 0.5, z: -0.3 }, elbowR: { x: 0.4, y: 0, z: 0 }, spineX: -0.2, spineY: 0, chestX: -0.12, modelY: 0.02, cloakLag: -0.3, hairLag: -0.2, shoulderTwist: -0.3 }, ease: 'out' },
+  { t: 0.36, pose: { ...DEFAULT_POSE, armR: { x: 0.1, y: -0.3, z: -1.3 }, elbowR: { x: 0.1, y: 0, z: 0 }, spineX: 0.45, spineY: 0.1, chestX: 0.3, pelvisX: -0.15, modelY: -0.05, cloakLag: 0.8, hairLag: 0.6, shoulderTwist: 0.5, headX: 0.15, swordPitch: 0.6 }, ease: 'out4' },
+  { t: 1.0, pose: { ...DEFAULT_POSE, cloakLag: 0.08, hairLag: 0.05 }, ease: 'out' },
+];
+
+const KF_BOSS_SHOCK = [
+  { t: 0.0, pose: { ...DEFAULT_POSE }, ease: 'out' },
+  { t: 0.3, pose: { ...DEFAULT_POSE, armR: { x: -1.4, y: 0.4, z: 0.3 }, elbowR: { x: 0.6, y: 0, z: 0 }, armL: { x: -1.4, y: -0.4, z: -0.3 }, elbowL: { x: 0.6, y: 0, z: 0 }, spineX: -0.5, spineY: 0, chestX: -0.32, pelvisX: 0.25, modelY: 0.1, cloakLag: -0.5, hairLag: -0.35, shoulderTwist: 0, headX: -0.15, swordPitch: -0.7 }, ease: 'outBack' },
+  { t: 0.62, pose: { ...DEFAULT_POSE, armR: { x: 0.8, y: -0.8, z: -0.6 }, elbowR: { x: 0.25, y: 0, z: 0 }, armL: { x: 0.8, y: 0.8, z: 0.6 }, elbowL: { x: 0.25, y: 0, z: 0 }, spineX: 0.5, spineY: 0, chestX: 0.35, pelvisX: -0.28, modelY: -0.08, cloakLag: 0.85, hairLag: 0.65, shoulderTwist: 0, headX: 0.18, swordPitch: 0.6 }, ease: 'out4' },
+  { t: 1.0, pose: { ...DEFAULT_POSE, cloakLag: 0.06, hairLag: 0.04 }, ease: 'out' },
+];
 
 const ATTACK_POSES = {
-  light1: [
-    { t: 0 },
-    { t: 0.28, twist: 0.68, lean: 0.05, y: 0.02, aRx: -1.22, aRy: -0.5, aRz: 1.0, eR: -0.45, aLx: -0.55, aLz: -0.55, eL: -0.7, headY: -0.36 },
-    { t: 0.56, twist: -0.7, lean: 0.18, roll: -0.04, aRx: -1.42, aRy: 0.35, aRz: -0.75, eR: -0.12, aLx: 0.35, aLz: 0.25, eL: -0.25, headY: 0.36, legL: 0.34, legR: -0.26 },
-    { t: 1, twist: -0.25, lean: 0.08, aRx: -0.9, aRy: 0.1, aRz: -0.2, eR: -0.5, aLx: 0.1, aLz: -0.1, eL: -0.35, headY: 0.1, legL: 0.1, legR: -0.08 },
-  ],
-  light2: [
-    { t: 0 },
-    { t: 0.26, twist: -0.66, lean: 0.05, y: 0.02, aRx: -1.15, aRy: 0.55, aRz: -0.9, eR: -0.3, aLx: 0.25, aLz: 0.3, eL: -0.4, headY: 0.36 },
-    { t: 0.53, twist: 0.72, lean: 0.16, roll: 0.04, aRx: -1.36, aRy: -0.45, aRz: 0.95, eR: -0.1, aLx: -0.35, aLz: -0.4, eL: -0.8, headY: -0.36, legL: -0.28, legR: 0.34 },
-    { t: 1, twist: 0.25, lean: 0.07, aRx: -0.85, aRy: 0, aRz: 0.3, eR: -0.5, aLx: 0.05, aLz: -0.12, eL: -0.35, headY: -0.1, legL: -0.08, legR: 0.1 },
-  ],
-  light3: [
-    { t: 0 },
-    { t: 0.34, twist: 0.14, lean: -0.12, y: 0.06, aRx: -2.75, aRy: 0.05, aRz: 0.28, eR: -0.24, aLx: -2.3, aLy: 0.25, aLz: 0.42, eL: -0.5, legL: 0.16, legR: -0.16 },
-    { t: 0.58, twist: 0, lean: 0.38, y: -0.05, aRx: -0.55, aRy: 0.05, aRz: 0.12, eR: -0.05, aLx: -0.55, aLy: 0, aLz: 0.25, eL: -0.16, legL: 0.46, legR: -0.46 },
-    { t: 1, twist: 0, lean: 0.14, y: 0, aRx: -0.55, aRz: 0.2, eR: -0.55, aLx: 0.0, aLy: 0, aLz: -0.15, eL: -0.4, legL: 0.16, legR: -0.12 },
-  ],
-  heavy: [
-    { t: 0 },
-    { t: 0.34, twist: -0.46, lean: -0.06, y: 0.03, aRx: -2.35, aRy: 0.25, aRz: 0.75, eR: -0.35, aLx: -1.2, aLy: 0, aLz: 0.55, eL: -0.55, headY: 0.24 },
-    { t: 0.58, twist: 0.46, lean: 0.22, roll: 0.03, y: -0.02, aRx: -0.85, aRy: -0.25, aRz: -0.5, eR: -0.08, aLx: 0.25, aLz: -0.55, eL: -0.3, headY: -0.2, legL: 0.36, legR: -0.3 },
-    { t: 1, twist: 0.18, lean: 0.08, aRx: -0.7, aRz: 0.1, eR: -0.5, aLx: 0.05, aLz: -0.16, eL: -0.36, legL: 0.1, legR: -0.08 },
-  ],
-  enemySlash: [
-    { t: 0 },
-    { t: 0.3, twist: 0.72, lean: -0.04, y: 0.03, aRx: -1.7, aRy: -0.35, aRz: 0.95, eR: -0.5, aLx: -0.35, aLz: -0.55, eL: -0.6, headY: -0.3 },
-    { t: 0.58, twist: -0.62, lean: 0.24, roll: -0.04, y: -0.03, aRx: -1.22, aRy: 0.3, aRz: -0.55, eR: -0.1, aLx: 0.35, aLz: 0.35, eL: -0.4, headY: 0.3, legL: 0.4, legR: -0.34 },
-    { t: 1, twist: -0.2, lean: 0.1, aRx: -0.8, aRy: 0, aRz: 0.0, eR: -0.55, aLx: 0.08, aLz: -0.12, eL: -0.36, legL: 0.12, legR: -0.1 },
-  ],
-  bossSlash: [
-    { t: 0 },
-    { t: 0.34, twist: 0.22, lean: -0.14, y: 0.07, aRx: -2.85, aRy: 0.05, aRz: 0.3, eR: -0.2, aLx: -1.9, aLy: 0.15, aLz: 0.55, eL: -0.55, legL: 0.18, legR: -0.18 },
-    { t: 0.6, twist: -0.12, lean: 0.46, y: -0.07, aRx: -0.5, aRy: 0.08, aRz: 0.1, eR: -0.04, aLx: -0.45, aLz: 0.3, eL: -0.2, legL: 0.5, legR: -0.5 },
-    { t: 1, twist: 0, lean: 0.16, y: 0, aRx: -0.52, aRz: 0.2, eR: -0.55, aLx: 0.0, aLz: -0.14, eL: -0.4, legL: 0.18, legR: -0.14 },
-  ],
-  bossDash: [
-    { t: 0 },
-    { t: 0.36, twist: 0.5, lean: 0.3, y: -0.14, aRx: -1.0, aRy: -0.35, aRz: 0.95, eR: -0.75, aLx: -0.55, aLz: -0.5, eL: -0.7, headY: -0.25, legL: 0.32, legR: -0.3 },
-    { t: 0.62, twist: -0.38, lean: 0.6, y: -0.09, aRx: -1.38, aRy: 0.25, aRz: -0.38, eR: -0.04, aLx: 0.5, aLz: 0.3, eL: -0.35, headY: 0.25, legL: -0.55, legR: 0.62 },
-    { t: 1, twist: -0.1, lean: 0.2, y: 0, aRx: -0.7, aRz: 0.05, eR: -0.5, aLx: 0.1, aLz: -0.14, eL: -0.38, legL: 0.2, legR: -0.18 },
-  ],
-  bossShock: [
-    { t: 0 },
-    { t: 0.4, twist: 0, lean: -0.16, y: 0.1, aRx: -2.85, aRy: 0.05, aRz: 0.32, eR: -0.3, aLx: -2.7, aLy: -0.1, aLz: -0.42, eL: -0.42, legL: 0.15, legR: -0.15 },
-    { t: 0.62, twist: 0, lean: 0.5, y: -0.2, aRx: -0.42, aRy: 0.1, aRz: 0.18, eR: -0.08, aLx: -0.42, aLz: -0.3, eL: -0.25, legL: 0.55, legR: -0.62 },
-    { t: 1, twist: 0, lean: 0.22, y: -0.06, aRx: -0.45, aRz: 0.22, eR: -0.45, aLx: 0.0, aLz: -0.16, eL: -0.36, legL: 0.26, legR: -0.24 },
-  ],
-  // 处决：贴身突进 → 四连快斩 → 蓄势直刺 → 收势
-  execFinisher: [
-    { t: 0 },
-    { t: 0.1, twist: 0.42, lean: 0.26, y: -0.08, aRx: -0.95, aRy: -0.4, aRz: 0.95, eR: -0.85, aLx: -0.65, aLz: -0.5, eL: -0.7, headY: -0.22, legL: 0.44, legR: -0.4 },
-    { t: 0.2, twist: -0.66, lean: 0.16, roll: -0.04, y: -0.02, aRx: -1.42, aRy: 0.35, aRz: -0.72, eR: -0.12, aLx: 0.32, aLz: 0.26, eL: -0.3, headY: 0.34, legL: 0.32, legR: -0.28 },
-    { t: 0.33, twist: 0.7, lean: 0.14, roll: 0.04, aRx: -1.36, aRy: -0.42, aRz: 0.92, eR: -0.1, aLx: -0.34, aLz: -0.4, eL: -0.75, headY: -0.34, legL: -0.26, legR: 0.32 },
-    { t: 0.46, twist: -0.56, lean: 0.2, roll: -0.03, y: -0.03, aRx: -1.5, aRy: 0.3, aRz: -0.6, eR: -0.08, aLx: 0.3, aLz: 0.3, eL: -0.35, headY: 0.28, legL: 0.36, legR: -0.3 },
-    { t: 0.56, twist: 0.58, lean: 0.22, roll: 0.03, y: -0.04, aRx: -1.4, aRy: -0.4, aRz: 0.86, eR: -0.08, aLx: -0.36, aLz: -0.36, eL: -0.7, headY: -0.3, legL: -0.3, legR: 0.36 },
-    { t: 0.68, twist: 0.26, lean: -0.16, y: 0.05, aRx: -0.16, aRy: 0.16, aRz: 0.56, eR: -1.25, aLx: -0.92, aLy: 0.1, aLz: 0.36, eL: -0.9, headY: -0.18, legL: 0.2, legR: -0.2 },
-    { t: 0.76, twist: 0, lean: 0.52, y: -0.08, aRx: -0.42, aRy: 0.08, aRz: 0.16, eR: -0.04, aLx: -0.55, aLz: 0.32, eL: -0.16, headY: 0, legL: 0.54, legR: -0.54 },
-    { t: 0.9, twist: 0, lean: 0.36, y: -0.04, aRx: -0.46, aRy: 0.05, aRz: 0.2, eR: -0.2, aLx: -0.3, aLz: 0.1, eL: -0.3, headY: 0, legL: 0.44, legR: -0.42 },
-    { t: 1, twist: 0, lean: 0.04, y: 0, aRx: -0.42, aRz: 0.24, eR: -0.85, aLx: 0.06, aLz: -0.14, eL: -0.34, headY: 0, legL: 0.05, legR: -0.05 },
-  ],
+  light1: KF_LIGHT1,
+  light2: KF_LIGHT2,
+  light3: KF_LIGHT3,
+  heavy: KF_HEAVY,
+  execFinisher: KF_EXEC,
+  enemySlash: KF_ENEMY_SLASH,
+  bossSlash: KF_BOSS_SLASH,
+  bossDash: KF_BOSS_DASH,
+  bossShock: KF_BOSS_SHOCK,
 };
 
-const POSE_FIELDS = Object.keys(DEFAULT_POSE);
-
-function smooth(q) {
-  const t = Math.min(1, Math.max(0, q));
-  return t * t * (3 - 2 * t);
+// 跨状态过渡：捕获当前关节旋转作为起始姿态
+function captureJoints(rig) {
+  const snap = {};
+  for (const name in rig.joints) {
+    const j = rig.joints[name];
+    snap[name] = { x: j.rotation.x, y: j.rotation.y, z: j.rotation.z };
+  }
+  // 额外字段从 root/model 读回
+  snap.modelX = rig.root.position.x;
+  snap.modelY = rig.root.position.y - 0.02;
+  snap.modelZ = rig.root.position.z;
+  // 衣料/头发相位
+  if (rig.meshes.cloak) {
+    snap.cloakLag = (rig.meshes.cloak.rotation.x - 0.35) / 0.6;
+  }
+  if (rig.meshes.hairBack) {
+    snap.hairLag = (rig.meshes.hairBack.rotation.x - 0.25) / 0.5;
+  }
+  return snap;
 }
 
-function applyAttackPose(rig, kind, u, o) {
-  const keys = ATTACK_POSES[kind] || ATTACK_POSES.enemySlash;
-  let i = 0;
-  while (i < keys.length - 2 && u > keys[i + 1].t) i++;
-  const ka = { ...DEFAULT_POSE, ...keys[i] };
-  const kb = { ...DEFAULT_POSE, ...keys[i + 1] };
-  const q = smooth((u - keys[i].t) / Math.max(0.0001, keys[i + 1].t - keys[i].t));
-  const p = {};
-  for (const f of POSE_FIELDS) p[f] = ka[f] + (kb[f] - ka[f]) * q;
+// 应用姿态（带过渡）
+let _lastPose = null;
+let _lastMode = null;
+let _transitionT = 0;
+let _transitionFrom = null;
 
-  rig.model.rotation.set(p.lean, 0, p.roll);
-  rig.model.position.y = p.y;
-  rig.upper.rotation.set(p.lean * 0.25, p.twist, 0);
-  rig.armR.rotation.set(p.aRx, p.aRy, p.aRz);
-  rig.elbowR.rotation.set(p.eR, 0, 0);
-  rig.armL.rotation.set(p.aLx, p.aLy, p.aLz);
-  rig.elbowL.rotation.set(p.eL, 0, 0);
-  rig.head.rotation.set(0, p.headY, 0);
-  rig.legL.rotation.set(p.legL, 0, 0.03);
-  rig.legR.rotation.set(p.legR, 0, -0.03);
+function animateRig(rig, params) {
+  const {
+    mode = 'idle',
+    time = 0,
+    phase = 0,
+    moveSpeed = 0,
+    progress = 0,
+    attackKind = null,
+    dirSide = 0,
+    dirForward = 0,
+    dt = 0.016,
+    flinch = 0,
+    flinchSide = 0,
+  } = params;
 
-  const t = o.time || 0;
-  const flow = 1 + Math.sin(t * 14) * 0.12;
-  for (let r = 0; r < rig.ribbons.length; r++) {
-    const side = r === 0 ? -1 : 1;
-    rig.ribbons[r].rotation.x = 0.3 + p.lean * 0.9 + Math.sin(t * 9 + r * 1.3) * 0.16;
-    rig.ribbons[r].rotation.z = side * (0.1 + Math.sin(t * 7 + r) * 0.08);
+  // 模式切换检测：捕获上一帧姿态用于过渡
+  if (_lastMode !== null && _lastMode !== mode) {
+    _transitionFrom = _lastPose ? clonePose(_lastPose) : null;
+    _transitionT = 0;
   }
-  if (rig.extra.ponytail) {
-    rig.extra.ponytail.rotation.x = 0.1 + p.lean * 0.6 + Math.sin(t * 10) * 0.12 * flow;
-    rig.extra.ponytail.rotation.z = Math.sin(t * 6) * 0.1;
+  // 攻击招式切换
+  if (mode === 'attack' && _lastAttackKind !== null && _lastAttackKind !== attackKind) {
+    _transitionFrom = _lastPose ? clonePose(_lastPose) : null;
+    _transitionT = 0;
   }
-  if (rig.extra.cape) {
-    rig.extra.cape.rotation.x = 0.28 + p.lean * 1.2 + Math.sin(t * 5.5) * 0.08;
-    rig.extra.cape.rotation.z = Math.sin(t * 4.2) * 0.04;
+  _lastMode = mode;
+  _lastAttackKind = mode === 'attack' ? attackKind : null;
+
+  // 计算目标姿态
+  let targetPose;
+  if (mode === 'idle') {
+    targetPose = makeIdlePose(time, phase);
+  } else if (mode === 'run') {
+    targetPose = makeRunPose(phase, moveSpeed, time);
+  } else if (mode === 'attack') {
+    const kfs = ATTACK_POSES[attackKind];
+    if (kfs) targetPose = sampleKeyframes(kfs, progress);
+    else targetPose = { ...DEFAULT_POSE };
+  } else if (mode === 'dodge') {
+    targetPose = makeDodgePose(dirSide, dirForward, progress);
+  } else if (mode === 'stagger') {
+    targetPose = makeStaggerPose(dirSide, progress);
+  } else {
+    targetPose = { ...DEFAULT_POSE };
   }
-  if (rig.extra.bandTails) {
-    for (let b = 0; b < rig.extra.bandTails.length; b++) {
-      rig.extra.bandTails[b].rotation.x = 0.25 + p.lean * 0.8 + Math.sin(t * 10 + b) * 0.14;
-    }
+
+  // flinch 抖动叠加（受击）
+  if (flinch > 0.01 && mode !== 'stagger') {
+    const f = flinch;
+    const shakeX = Math.sin(time * 38) * 0.06 * f;
+    const shakeZ = Math.cos(time * 41) * 0.05 * f;
+    targetPose = clonePose(targetPose);
+    targetPose.spineX = (targetPose.spineX || 0) + shakeX;
+    targetPose.chestX = (targetPose.chestX || 0) + shakeX * 0.7;
+    targetPose.spineY = (targetPose.spineY || 0) + flinchSide * 0.12 * f;
+    targetPose.chestY = (targetPose.chestY || 0) + flinchSide * 0.08 * f;
+    targetPose.headX = (targetPose.headX || 0) - shakeX * 0.5;
   }
+
+  // 过渡混合
+  if (_transitionFrom && _transitionT < 1) {
+    const dur = mode === 'attack' ? 0.06 : 0.045;
+    _transitionT = Math.min(1, _transitionT + dt / dur);
+    const e = easeOut4(_transitionT);
+    targetPose = blendPose(_transitionFrom, targetPose, e);
+    if (_transitionT >= 1) _transitionFrom = null;
+  }
+
+  // 阻尼跟随：衣料/头发相位用 dt 平滑
+  // (已在姿态字段中，这里不做额外)
+
+  applyPose(rig, targetPose);
+  _lastPose = clonePose(targetPose);
 }
 
-function applyIdle(rig, o) {
-  const t = o.time || 0;
-  const ph = o.phase || 0;
-  const breath = Math.sin(t * 2.1 + ph);
-  const sway = Math.sin(t * 1.35 + ph * 0.7);
-
-  rig.model.rotation.set(0.02 + breath * 0.012, 0, sway * 0.008);
-  rig.model.position.y = breath * 0.012;
-  rig.upper.rotation.set(0.02, sway * 0.035, 0);
-  rig.legL.rotation.set(0.04, 0, 0.06);
-  rig.legR.rotation.set(-0.04, 0, -0.06);
-  rig.armL.rotation.set(0.07 + breath * 0.03, 0, -0.15 - breath * 0.015);
-  rig.elbowL.rotation.set(-0.36 - breath * 0.03, 0, 0);
-  rig.armR.rotation.set(-0.42 - breath * 0.035, 0, 0.24 + breath * 0.015);
-  rig.elbowR.rotation.set(-0.86 - breath * 0.02, 0, 0);
-  rig.head.rotation.set(breath * 0.014, Math.sin(t * 0.55 + ph) * 0.16, 0);
-
-  for (let r = 0; r < rig.ribbons.length; r++) {
-    const side = r === 0 ? -1 : 1;
-    rig.ribbons[r].rotation.x = 0.2 + Math.sin(t * 1.8 + r * 1.4 + ph) * 0.13;
-    rig.ribbons[r].rotation.z = side * 0.09 + Math.sin(t * 1.3 + r) * 0.07;
-  }
-  if (rig.frontTail) rig.frontTail.rotation.x = Math.sin(t * 1.6 + ph) * 0.07;
-  if (rig.extra.ponytail) {
-    rig.extra.ponytail.rotation.x = 0.07 + Math.sin(t * 1.7 + ph) * 0.08;
-    rig.extra.ponytail.rotation.z = Math.sin(t * 1.2 + ph) * 0.06;
-  }
-  if (rig.extra.cape) {
-    rig.extra.cape.rotation.x = 0.26 + Math.sin(t * 1.7 + ph) * 0.06;
-    rig.extra.cape.rotation.z = Math.sin(t * 1.25) * 0.035;
-  }
-  if (rig.extra.bandTails) {
-    for (let b = 0; b < rig.extra.bandTails.length; b++) {
-      rig.extra.bandTails[b].rotation.x = 0.22 + Math.sin(t * 2 + b * 1.2 + ph) * 0.12;
-    }
-  }
+function makeIdlePose(time, phase) {
+  const breathe = Math.sin(time * 1.6) * 0.025;
+  const sway = Math.sin(time * 0.7) * 0.012;
+  return {
+    ...DEFAULT_POSE,
+    spineX: breathe,
+    chestX: breathe * 0.7,
+    pelvisX: -breathe * 0.3,
+    headX: -breathe * 0.4,
+    headY: sway,
+    armL: { x: 0.15 + breathe * 0.4, y: 0, z: -0.18 + sway * 0.5 },
+    armR: { x: 0.15 + breathe * 0.4, y: 0, z: 0.18 - sway * 0.5 },
+    cloakLag: Math.sin(time * 1.6) * 0.04,
+    hairLag: Math.sin(time * 1.3) * 0.03,
+  };
 }
 
-function applyRun(rig, o) {
-  const t = o.time || 0;
-  const ph = o.phase || 0;
-  const sp = Math.min(1.25, Math.max(0.5, (o.moveSpeed || 5.5) / 6));
-  const s = Math.sin(ph);
-  const c = Math.cos(ph);
-
-  rig.model.position.y = Math.abs(s) * 0.055 * sp;
-  rig.model.rotation.set(0.13 * sp, 0, s * 0.025 * sp);
-  rig.upper.rotation.set(0.05 * sp, -s * 0.2 * sp, 0);
-
-  rig.legL.rotation.set(s * 0.98 * sp, 0, 0.03);
-  rig.legR.rotation.set(-s * 0.98 * sp, 0, -0.03);
-
-  rig.armL.rotation.set(-s * 0.85 * sp - 0.05, 0, -0.18);
-  rig.elbowL.rotation.set(-0.55 - Math.max(0, -s) * 0.4, 0, 0);
-  rig.armR.rotation.set(-0.58 + s * 0.34 * sp, 0, 0.27);
-  rig.elbowR.rotation.set(-0.98, 0, 0);
-
-  rig.head.rotation.set(-0.05 * sp, s * 0.1, 0);
-
-  for (let r = 0; r < rig.ribbons.length; r++) {
-    const side = r === 0 ? -1 : 1;
-    rig.ribbons[r].rotation.x = 0.72 * sp + 0.12 + Math.sin(t * 7.5 + r * 1.2 + ph) * 0.13;
-    rig.ribbons[r].rotation.z = side * (0.12 + Math.sin(t * 6 + r) * 0.08);
-  }
-  if (rig.frontTail) rig.frontTail.rotation.x = 0.32 * sp + Math.sin(t * 8 + ph) * 0.1;
-  if (rig.extra.ponytail) {
-    rig.extra.ponytail.rotation.x = 0.34 + 0.18 * sp + Math.sin(t * 6 + ph) * 0.1;
-    rig.extra.ponytail.rotation.z = Math.sin(t * 5 + ph) * 0.07;
-  }
-  if (rig.extra.cape) {
-    rig.extra.cape.rotation.x = 0.45 + 0.32 * sp + Math.sin(t * 6.5 + ph) * 0.09;
-    rig.extra.cape.rotation.z = c * 0.04;
-  }
-  if (rig.extra.bandTails) {
-    for (let b = 0; b < rig.extra.bandTails.length; b++) {
-      rig.extra.bandTails[b].rotation.x = 0.55 + 0.3 * sp + Math.sin(t * 8 + b + ph) * 0.12;
-    }
-  }
+function makeRunPose(phase, moveSpeed, time) {
+  const p = phase;
+  const amp = Math.min(1, moveSpeed / 5.6);
+  const bob = Math.abs(Math.sin(p)) * 0.06 * amp;
+  const legSwing = Math.sin(p) * 0.55 * amp;
+  const armSwing = Math.sin(p) * 0.45 * amp;
+  const roll = Math.sin(p * 0.5) * 0.04 * amp;
+  return {
+    ...DEFAULT_POSE,
+    pelvis: { x: 0.05 * amp, y: 0, z: roll },
+    spine: { x: 0.1 * amp, y: 0, z: -roll * 0.6 },
+    chest: { x: 0.05 * amp, y: 0, z: -roll * 0.3 },
+    head: { x: -0.05 * amp, y: 0, z: 0 },
+    armL: { x: 0.3 + armSwing * 0.6, y: 0, z: -0.18 + armSwing * 0.4 },
+    elbowL: { x: 0.55 - Math.abs(armSwing) * 0.2, y: 0, z: 0 },
+    armR: { x: 0.3 - armSwing * 0.6, y: 0, z: 0.18 - armSwing * 0.4 },
+    elbowR: { x: 0.55 - Math.abs(armSwing) * 0.2, y: 0, z: 0 },
+    legL: { x: -legSwing * 0.4, y: 0, z: 0.05 + legSwing * 0.6 },
+    kneeL: { x: Math.max(0, legSwing) * 0.9, y: 0, z: 0 },
+    footL: { x: -legSwing * 0.2, y: 0, z: 0 },
+    legR: { x: legSwing * 0.4, y: 0, z: -0.05 - legSwing * 0.6 },
+    kneeR: { x: Math.max(0, -legSwing) * 0.9, y: 0, z: 0 },
+    footR: { x: legSwing * 0.2, y: 0, z: 0 },
+    spineX: 0.1 * amp,
+    pelvisX: 0.05 * amp,
+    modelY: bob,
+    cloakLag: -armSwing * 0.35,
+    hairLag: -armSwing * 0.2,
+    shoulderTwist: roll * 0.6,
+    headX: -0.05 * amp,
+  };
 }
 
-function applyDodge(rig, o) {
-  const u = Math.min(1, Math.max(0, o.progress || 0));
-  const arc = Math.sin(u * Math.PI);
-  rig.model.rotation.set(0.5 + arc * 0.28, 0, o.dirSide ? -o.dirSide * 0.2 * arc : 0);
-  rig.model.position.y = 0.1 + arc * 0.12;
-  rig.upper.rotation.set(0.12, -0.3 * (o.dirSide || 1), 0);
-  rig.legL.rotation.set(0.85 * arc - 0.2, 0, 0.16);
-  rig.legR.rotation.set(-0.7 * arc + 0.25, 0, -0.12);
-  rig.armL.rotation.set(0.75 * arc, 0, -0.5);
-  rig.elbowL.rotation.set(-0.6, 0, 0);
-  rig.armR.rotation.set(0.55 * arc - 0.35, 0, 0.55);
-  rig.elbowR.rotation.set(-0.7, 0, 0);
-  rig.head.rotation.set(-0.25, 0.15 * (o.dirSide || 1), 0);
-  const t = o.time || 0;
-  for (let r = 0; r < rig.ribbons.length; r++) {
-    const side = r === 0 ? -1 : 1;
-    rig.ribbons[r].rotation.x = 0.85 + Math.sin(t * 22 + r) * 0.16;
-    rig.ribbons[r].rotation.z = side * -0.12;
-  }
-  if (rig.extra.ponytail) rig.extra.ponytail.rotation.x = 0.65;
-  if (rig.extra.cape) rig.extra.cape.rotation.x = 0.95;
-  if (rig.extra.bandTails) for (const b of rig.extra.bandTails) b.rotation.x = 0.9;
-}
+// 全局变量用于招式切换检测
+let _lastAttackKind = null;
 
-function applyStagger(rig, o) {
-  const t = o.time || 0;
-  const p = Math.sin((o.progress || 0) * Math.PI);
-  rig.model.rotation.set(-0.26 * p + 0.04, 0, Math.sin(t * 36) * 0.05 * p);
-  rig.model.position.y = 0.02;
-  rig.upper.rotation.set(-0.16, 0.32 * p, 0);
-  rig.armL.rotation.set(-0.65 * p, 0, -0.65 * p - 0.15);
-  rig.elbowL.rotation.set(-0.6, 0, 0);
-  rig.armR.rotation.set(-0.25 - 0.4 * p, 0, 0.55);
-  rig.elbowR.rotation.set(-0.6, 0, 0);
-  rig.legL.rotation.set(-0.25 * p, 0, 0.1);
-  rig.legR.rotation.set(0.3 * p, 0, -0.1);
-  rig.head.rotation.set(0, -0.28 * p, 0);
-  for (let r = 0; r < rig.ribbons.length; r++) {
-    rig.ribbons[r].rotation.x = 0.15 + Math.sin(t * 16 + r) * 0.25;
-    rig.ribbons[r].rotation.z = (r === 0 ? -1 : 1) * 0.2;
-  }
-  if (rig.extra.cape) rig.extra.cape.rotation.x = 0.2 + Math.sin(t * 15) * 0.12;
-}
-
-/**
- * 统一的人形动画入口。
- * mode: idle | run | attack | dodge | stagger
- * attackKind: light1 | light2 | light3 | heavy | execFinisher | enemySlash | bossSlash | bossDash | bossShock
- */
-export function animateRig(rig, o = {}) {
-  const mode = o.mode || 'idle';
-  if (mode === 'run') return applyRun(rig, o);
-  if (mode === 'attack') return applyAttackPose(rig, o.attackKind, Math.min(1, Math.max(0, o.progress || 0)), o);
-  if (mode === 'dodge') return applyDodge(rig, o);
-  if (mode === 'stagger') return applyStagger(rig, o);
-  return applyIdle(rig, o);
-}
-
-export { ENEMY_PALETTES };
+export { animateRig, captureJoints, blendPose, clonePose, DEFAULT_POSE };
