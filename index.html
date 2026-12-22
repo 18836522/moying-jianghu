@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="theme-color" content="#070a10" />
+    <meta name="description" content="墨影江湖 —— 一款月夜古亭中的3D武侠动作游戏。执剑踏三重杀局，战血衣楼主。" />
+    <title>墨影江湖 · 3D武侠动作</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='8' fill='%23a72b20'/%3E%3Ctext x='32' y='46' font-size='42' text-anchor='middle' fill='%23f5e6c8' font-family='serif'%3E侠%3C/text%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game" aria-label="墨影江湖 3D 游戏画面"></canvas>
+      <div class="scene-vignette" aria-hidden="true"></div>
+      <div id="hurt-vignette" aria-hidden="true"></div>
+      <div id="low-hp" aria-hidden="true"></div>
+
+      <!-- ===================== HUD ===================== -->
+      <div id="hud" class="is-hidden" aria-hidden="true">
+        <div class="hud-frame"><i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i></div>
+
+        <div class="hud-player">
+          <div class="portrait">
+            <span class="portrait-char">侠</span>
+            <i class="portrait-ring"></i>
+          </div>
+          <div class="vital-stack">
+            <div class="vital">
+              <div class="vital-head"><span>气血</span><b id="hp-text">100 / 100</b></div>
+              <div class="bar bar-hp"><i id="hp-fill"></i><span class="bar-gloss"></span></div>
+            </div>
+            <div class="vital">
+              <div class="vital-head"><span>真气</span><b id="qi-text">100</b></div>
+              <div class="bar bar-qi"><i id="qi-fill"></i></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="hud-top-center">
+          <div class="wave-pill">
+            <span id="wave-index">第一重</span><i></i><span id="wave-name">山贼来袭</span>
+          </div>
+          <div class="enemy-left" id="enemy-left">余敌 <b id="enemy-count">3</b></div>
+          <div id="boss-bar" class="boss-bar is-hidden">
+            <div class="boss-head">
+              <span class="boss-title">血衣楼主</span><b>沈无归</b><em id="boss-rage">狂</em>
+            </div>
+            <div class="bar bar-boss"><i id="boss-fill"></i><span class="boss-gloss"></span></div>
+          </div>
+        </div>
+
+        <div class="hud-top-right">
+          <div class="hud-buttons">
+            <button id="mute-btn" class="icon-btn" type="button" aria-label="开关声音" title="开关声音">音</button>
+            <button id="pause-btn" class="icon-btn" type="button" aria-label="暂停游戏" title="暂停游戏">止</button>
+          </div>
+          <div class="stat"><span>侠名</span><b id="score-text">0000</b></div>
+          <div class="stat stat-small"><span>时辰</span><b id="time-text">00:00</b></div>
+        </div>
+
+        <div class="combo" id="combo">
+          <div class="combo-line"><span>连</span><b id="combo-num">2</b><span>斩</span></div>
+          <small id="combo-bonus">气贯长虹</small>
+        </div>
+
+        <div class="hud-bottom">
+          <div class="skill" id="skill-attack">
+            <kbd>左键 / J</kbd>
+            <div><b>轻击</b><span>三连剑式</span></div>
+          </div>
+          <div class="skill" id="skill-heavy">
+            <kbd>右键 / K</kbd>
+            <div><b>破空剑气</b><span>消耗 25 真气</span></div>
+            <i class="skill-flash" id="heavy-flash"></i>
+          </div>
+          <div class="skill" id="skill-dodge">
+            <kbd>空格</kbd>
+            <div><b>踏影闪避</b><span>瞬间无敌</span></div>
+          </div>
+          <div class="skill skill-sprint" id="skill-sprint">
+            <kbd>Shift</kbd>
+            <div><b>疾行</b><span>按住</span></div>
+          </div>
+          <div class="skill skill-exec" id="skill-exec">
+            <kbd>F</kbd>
+            <div><b>处决</b><span>破绽之敌</span></div>
+          </div>
+        </div>
+
+        <div id="exec-prompt" class="is-hidden" aria-hidden="true"><kbd>F</kbd><span>处决</span></div>
+
+        <div id="announce">
+          <span class="announce-kicker" id="announce-kicker"></span>
+          <h2 id="announce-title"></h2>
+          <p id="announce-sub"></p>
+        </div>
+      </div>
+
+      <div id="floating-layer" aria-hidden="true"></div>
+
+      <!-- ===================== TITLE ===================== -->
+      <section id="title-screen" class="screen title-screen">
+        <div class="title-left">
+          <div class="title-top">
+            <span class="seal seal-small">墨</span>
+            <span class="eyebrow">月下问剑 · 3D 武侠动作</span>
+          </div>
+
+          <div class="title-block">
+            <div class="title-rule"><i></i><span>江湖路远 · 一剑问心</span></div>
+            <h1 class="game-title" aria-label="墨影江湖"><span>墨影</span><span>江湖</span></h1>
+            <div class="title-seal" aria-hidden="true">侠</div>
+            <p class="title-tagline">月下问剑，一念破万法。</p>
+            <p class="title-desc">血衣楼夜袭古亭，山雨欲来。执一柄长剑，踏三重杀局，<br />在月落之前，斩断这场江湖夜雨。</p>
+          </div>
+
+          <div class="title-actions">
+            <button id="start-btn" class="btn btn-primary" type="button"><span>踏入江湖</span><i>→</i></button>
+            <button id="howto-btn" class="btn btn-ghost" type="button">招式心法</button>
+          </div>
+
+          <div class="title-meta">
+            <div><span class="meta-key">WASD</span><span>移动</span></div>
+            <div><span class="meta-key">鼠标左键</span><span>出剑</span></div>
+            <div><span class="meta-key">空格</span><span>闪避</span></div>
+            <div class="meta-tip" id="title-device-tip">键鼠操作 · 触屏可玩</div>
+          </div>
+        </div>
+
+        <div class="title-right" aria-hidden="true">
+          <div class="chapter-mark"><span>卷一</span><i></i><span>夜雨古亭</span></div>
+        </div>
+
+        <div class="title-footer">墨影江湖 · 原创武侠动作体验</div>
+      </section>
+
+      <!-- ===================== HOW TO ===================== -->
+      <div id="howto-modal" class="modal is-hidden" role="dialog" aria-modal="true" aria-labelledby="howto-title">
+        <div class="modal-panel">
+          <button class="modal-close" id="howto-close" type="button" aria-label="关闭">×</button>
+          <span class="eyebrow">心法总纲</span>
+          <h2 id="howto-title">招式心法</h2>
+          <div class="howto-grid">
+            <section>
+              <h3><i>壹</i>身法</h3>
+              <ul>
+                <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>移动，方向随镜头</span></li>
+                <li><kbd>鼠标</kbd><span>环视四周（点击画面锁定镜头）</span></li>
+                <li><kbd>Q</kbd><kbd>E</kbd><span>左右转动镜头</span></li>
+                <li><kbd>Shift</kbd><span>按住疾行</span></li>
+                <li><kbd>空格</kbd><span>踏影闪避，瞬间无敌</span></li>
+              </ul>
+            </section>
+            <section>
+              <h3><i>贰</i>剑法</h3>
+              <ul>
+                <li><kbd>左键</kbd><kbd>J</kbd><span>轻击，可连出三式</span></li>
+                <li><kbd>右键</kbd><kbd>K</kbd><span>破空剑气，消耗 25 真气</span></li>
+                <li><kbd>命中</kbd><span>回复真气，累积连斩与侠名</span></li>
+                <li><kbd>第三式</kbd><span>重剑破势，可打断寻常敌人</span></li>
+                <li><kbd>P</kbd><kbd>Esc</kbd><span>暂歇</span></li>
+              </ul>
+            </section>
+            <section>
+              <h3><i>叁</i>对敌</h3>
+              <ul>
+                <li><kbd>赤光</kbd><span>敌人出刀前，地面会亮起赤色刀光</span></li>
+                <li><kbd>闪避</kbd><span>在刀光落下时穿过，触发完美闪避</span></li>
+                <li><kbd>真气</kbd><span>完美闪避回复真气，并减缓周围时间</span></li>
+                <li><kbd>F</kbd><span>处决：敌人残血露破绽时，近身制敌</span></li>
+                <li><kbd>三重</kbd><span>击退山贼、悍匪，终战血衣楼主</span></li>
+              </ul>
+            </section>
+          </div>
+          <div class="howto-tip">夜雨古亭，刀光无眼。看清赤光，再出剑。</div>
+          <button class="btn btn-primary" id="howto-ok" type="button"><span>谨记于心</span><i>→</i></button>
+        </div>
+      </div>
+
+      <!-- ===================== PAUSE ===================== -->
+      <section id="pause-screen" class="screen overlay is-hidden" aria-hidden="true">
+        <div class="overlay-panel">
+          <span class="eyebrow">暂歇 · 听风</span>
+          <h2 class="overlay-title">江湖暂歇</h2>
+          <p class="overlay-sub">剑未归鞘，风云未定。</p>
+          <div class="overlay-actions">
+            <button id="resume-btn" class="btn btn-primary" type="button"><span>继续对战</span><i>→</i></button>
+            <button id="restart-btn" class="btn btn-ghost" type="button">重新开始</button>
+            <button id="quit-btn" class="btn btn-text" type="button">返回山门</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===================== END ===================== -->
+      <section id="end-screen" class="screen overlay is-hidden" aria-hidden="true">
+        <div class="overlay-panel end-panel">
+          <span class="eyebrow" id="end-eyebrow">终章</span>
+          <h2 class="overlay-title" id="end-title">名动江湖</h2>
+          <p class="overlay-sub" id="end-sub">血衣楼主已败，月下剑影长留。</p>
+          <div class="end-seal" id="end-seal">侠</div>
+          <div class="end-stats">
+            <div><span>用时</span><b id="end-time">00:00</b></div>
+            <div><span>侠名</span><b id="end-score">0</b></div>
+            <div><span>最高连斩</span><b id="end-combo">0</b></div>
+            <div><span>击破</span><b id="end-kills">0</b></div>
+          </div>
+          <div class="overlay-actions">
+            <button id="again-btn" class="btn btn-primary" type="button"><span>再战一局</span><i>→</i></button>
+            <button id="end-quit-btn" class="btn btn-text" type="button">返回山门</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===================== TOUCH ===================== -->
+      <div id="touch-controls" class="touch-controls is-hidden" aria-hidden="true">
+        <div id="joystick" class="joystick"><div id="joystick-stick" class="joystick-stick"></div></div>
+        <div class="touch-actions">
+          <button class="touch-btn touch-exec" data-touch="exec" type="button">处决</button>
+          <button class="touch-btn touch-heavy" data-touch="heavy" type="button">剑气</button>
+          <button class="touch-btn touch-dodge" data-touch="dodge" type="button">闪避</button>
+          <button class="touch-btn touch-attack" data-touch="attack" type="button">出剑</button>
+        </div>
+      </div>
+
+      <div id="rotate-hint">横屏握持，江湖更宽。</div>
+      <div id="fade" aria-hidden="true"></div>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
