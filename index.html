@@ -52,6 +52,7 @@
 
         <div class="hud-top-right">
           <div class="hud-buttons">
+            <button id="lock-btn" class="icon-btn lock-btn" type="button" aria-label="自动索敌" aria-pressed="false" title="自动索敌 (R)">锁</button>
             <button id="mute-btn" class="icon-btn" type="button" aria-label="开关声音" title="开关声音">音</button>
             <button id="pause-btn" class="icon-btn" type="button" aria-label="暂停游戏" title="暂停游戏">止</button>
           </div>
@@ -117,6 +118,7 @@
 
           <div class="title-actions">
             <button id="start-btn" class="btn btn-primary" type="button"><span>踏入江湖</span><i>→</i></button>
+            <a id="apk-btn" class="btn btn-ghost" href="./moying-jianghu.apk?v=6" download="墨影江湖.apk"><span>下载安卓版</span><i>↓</i></a>
             <button id="howto-btn" class="btn btn-ghost" type="button">招式心法</button>
           </div>
 
@@ -124,6 +126,7 @@
             <div><span class="meta-key">WASD</span><span>移动</span></div>
             <div><span class="meta-key">鼠标左键</span><span>出剑</span></div>
             <div><span class="meta-key">空格</span><span>闪避</span></div>
+            <div><span class="meta-key">R</span><span>自动索敌</span></div>
             <div class="meta-tip" id="title-device-tip">键鼠操作 · 触屏可玩</div>
           </div>
         </div>
@@ -145,8 +148,8 @@
             <section>
               <h3><i>壹</i>身法</h3>
               <ul>
-                <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>移动，方向随镜头</span></li>
-                <li><kbd>鼠标</kbd><span>环视四周（点击画面锁定镜头）</span></li>
+                <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>移动，人物朝向即移动方向</span></li>
+                <li><kbd>鼠标 / 滑动</kbd><span>镜头围绕人物自由环视</span></li>
                 <li><kbd>Q</kbd><kbd>E</kbd><span>左右转动镜头</span></li>
                 <li><kbd>Shift</kbd><span>按住疾行</span></li>
                 <li><kbd>空格</kbd><span>踏影闪避，瞬间无敌</span></li>
@@ -169,6 +172,7 @@
                 <li><kbd>闪避</kbd><span>在刀光落下时穿过，触发完美闪避</span></li>
                 <li><kbd>真气</kbd><span>完美闪避回复真气，并减缓周围时间</span></li>
                 <li><kbd>F</kbd><span>处决：敌人残血露破绽时，近身制敌</span></li>
+                <li><kbd>R / 锁定</kbd><span>自动索敌：人物始终面向锁定之敌，镜头居其背后俯视 45°，再点即关</span></li>
                 <li><kbd>三重</kbd><span>击退山贼、悍匪，终战血衣楼主</span></li>
               </ul>
             </section>
@@ -216,6 +220,7 @@
       <div id="touch-controls" class="touch-controls is-hidden" aria-hidden="true">
         <div id="joystick" class="joystick"><div id="joystick-stick" class="joystick-stick"></div></div>
         <div class="touch-actions">
+          <button class="touch-btn touch-lock" data-touch="lock" type="button">锁定</button>
           <button class="touch-btn touch-exec" data-touch="exec" type="button">处决</button>
           <button class="touch-btn touch-heavy" data-touch="heavy" type="button">剑气</button>
           <button class="touch-btn touch-dodge" data-touch="dodge" type="button">闪避</button>
