@@ -29,6 +29,7 @@ export class UI {
       qiText: $('qi-text'),
       lowHp: $('low-hp'),
       hurt: $('hurt-vignette'),
+      wavePill: document.querySelector('.wave-pill'),
       waveIndex: $('wave-index'),
       waveName: $('wave-name'),
       enemyLeft: $('enemy-left'),
@@ -45,6 +46,8 @@ export class UI {
       skillDodge: $('skill-dodge'),
       execPrompt: $('exec-prompt'),
       touchExec: document.querySelector('[data-touch="exec"]'),
+      touchLock: document.querySelector('[data-touch="lock"]'),
+      lockBtn: $('lock-btn'),
       muteBtn: $('mute-btn'),
       fade: $('fade'),
       endPanel: document.querySelector('.end-panel'),
@@ -64,6 +67,7 @@ export class UI {
     this._cache = {};
     this._announceTimer = 0;
     this._announceHide = 0;
+    this._wavePillTimer = 0;
     this._heavyFlashTimer = 0;
     this._titleTimer = 0;
   }
@@ -186,6 +190,17 @@ export class UI {
     this.el.muteBtn.textContent = muted ? '静' : '音';
   }
 
+  setLock(on) {
+    if (this.el.lockBtn) {
+      this.el.lockBtn.classList.toggle('active', !!on);
+      this.el.lockBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    if (this.el.touchLock) {
+      this.el.touchLock.classList.toggle('is-active', !!on);
+      this.el.touchLock.textContent = on ? '已锁' : '锁定';
+    }
+  }
+
   /* ---------- HUD 同步 ---------- */
 
   renderHud(h) {
@@ -230,6 +245,15 @@ export class UI {
       c.waveName = h.waveName;
       this.el.waveIndex.textContent = h.waveLabel;
       this.el.waveName.textContent = h.waveName;
+      const pill = this.el.wavePill;
+      if (pill) {
+        clearTimeout(this._wavePillTimer);
+        pill.classList.remove('is-fading');
+        pill.style.transition = 'none';
+        void pill.offsetWidth;
+        pill.style.transition = '';
+        this._wavePillTimer = setTimeout(() => pill.classList.add('is-fading'), 500);
+      }
     }
     if (c.remaining !== h.remaining) {
       c.remaining = h.remaining;
