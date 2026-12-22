@@ -1,0 +1,423 @@
+diff --git a/src/game.js b/src/game.js
+index 65dab17..cc36712 100644
+--- a/src/game.js
++++ b/src/game.js
+@@ -232,6 +232,11 @@ export class Game {
+     this._tmpVec2 = new THREE.Vector3();
+     this._moveDir = new THREE.Vector3();
+ 
++    // 自动索敌
++    this.lockOn = false;
++    this.lockTarget = null;
++    this._buildLockMarker();
++
+     this._resetForTitle();
+   }
+ 
+@@ -247,6 +252,7 @@ export class Game {
+     const p = this.player;
+     p.pos.set(0, 0.02, 2.3);
+     p.yaw = Math.PI;
++    p.hitSide = 0;
+     p.vel.set(0, 0, 0);
+     p.knock.set(0, 0, 0);
+     p.hp = 100;
+@@ -309,8 +315,93 @@ export class Game {
+     this.projectiles.length = 0;
+   }
+ 
++  /* =========================================================
++     自动索敌（锁定）
++     ========================================================= */
++
++  _buildLockMarker() {
++    const group = new THREE.Group();
++    const mat = new THREE.MeshBasicMaterial({
++      color: 0xffc46a,
++      transparent: true,
++      opacity: 0.85,
++      blending: THREE.AdditiveBlending,
++      depthWrite: false,
++      side: THREE.DoubleSide,
++      toneMapped: false,
++    });
++    const outer = new THREE.RingGeometry(0.82, 0.96, 44, 1, 0, Math.PI * 1.62);
++    outer.rotateX(-Math.PI / 2);
++    const inner = new THREE.RingGeometry(0.62, 0.68, 28, 1, 0, Math.PI * 1.2);
++    inner.rotateX(-Math.PI / 2);
++    const m1 = new THREE.Mesh(outer, mat);
++    const m2 = new THREE.Mesh(inner, mat);
++    m2.rotation.y = Math.PI;
++    m1.renderOrder = 6;
++    m2.renderOrder = 6;
++    group.add(m1, m2);
++    group.visible = false;
++    this.scene.add(group);
++    this.lockMarker = group;
++  }
++
++  _isLockValid(e) {
++    return !!e && !e.removed && e.hp > 0 && e.state !== 'dead' && e.state !== 'execute' && e.state !== 'spawn';
++  }
++
++  _acquireLockTarget() {
++    const p = this.player;
++    let best = null;
++    let bestScore = Infinity;
++    for (const e of this.enemies) {
++      if (!this._isLockValid(e)) continue;
++      const dx = e.root.position.x - p.pos.x;
++      const dz = e.root.position.z - p.pos.z;
++      const d = Math.hypot(dx, dz);
++      let ang = Math.atan2(dx, dz) - p.yaw;
++      while (ang > Math.PI) ang -= Math.PI * 2;
++      while (ang < -Math.PI) ang += Math.PI * 2;
++      const score = d + Math.abs(ang) * 1.4;
++      if (score < bestScore) {
++        bestScore = score;
++        best = e;
++      }
++    }
++    return best;
++  }
++
++  setLockOn(on) {
++    this.lockOn = !!on;
++    this.lockTarget = this.lockOn ? this._acquireLockTarget() : null;
++    if (this.lockMarker && !this.lockOn) this.lockMarker.visible = false;
++    this.emit('lockChange', { on: this.lockOn, hasTarget: !!this.lockTarget });
++  }
++
++  _updateLock(dt) {
++    if (this.lockOn && !this._isLockValid(this.lockTarget)) {
++      this.lockTarget = this._acquireLockTarget();
++    }
++    if (!this.lockOn) this.lockTarget = null;
++    const e = this.lockOn ? this.lockTarget : null;
++    if (this.lockMarker) {
++      if (e && this.state === 'playing') {
++        const pos = e.root.position;
++        this.lockMarker.visible = true;
++        this.lockMarker.position.set(pos.x, 0.09, pos.z);
++        const s = e.radius * 1.45 * (1 + Math.sin(this.time * 5.5) * 0.05);
++        this.lockMarker.scale.set(s, 1, s);
++        this.lockMarker.rotation.y += dt * 1.3;
++      } else {
++        this.lockMarker.visible = false;
++      }
++    }
++  }
++
+   _resetForTitle() {
+     this._clearWorldEntities();
++    this.lockOn = false;
++    this.lockTarget = null;
++    if (this.lockMarker) this.lockMarker.visible = false;
+     this.state = 'title';
+     this.score = 0;
+     this.kills = 0;
+@@ -351,6 +442,9 @@ export class Game {
+     this.pendingDefeat = false;
+     this.deathTimer = 0;
+     this.boss = null;
++    this.lockOn = false;
++    this.lockTarget = null;
++    if (this.lockMarker) this.lockMarker.visible = false;
+     this.emit('runStart');
+     this._beginWaveIntro(0);
+   }
+@@ -387,6 +481,8 @@ export class Game {
+       boss: boss ? { hp: Math.max(0, boss.hp), maxHp: boss.maxHp, enraged: boss.enraged } : null,
+       bossActive: !!boss,
+       execReady: this.state === 'playing' && p.state !== 'exec' && p.state !== 'dodge' && p.state !== 'dead' && !!this._findExecTarget(),
++      lock: this.lockOn,
++      lockName: this.lockTarget && !this.lockTarget.removed ? this.lockTarget.name : '',
+     };
+   }
+ 
+@@ -547,8 +643,9 @@ export class Game {
+       // 胜利/失败后仍让主角待机或保持倒地
+       if (this.player.state !== 'dead') {
+         this.player.time += dt;
+-        animateRig(this.player.rig, { mode: 'idle', time: this.player.time, phase: 0 });
++        animateRig(this.player.rig, { mode: 'idle', time: this.player.time, phase: 0, dt });
+       }
++      if (this.lockMarker) this.lockMarker.visible = false;
+       this.shake *= Math.exp(-8 * dt);
+       return;
+     }
+@@ -573,6 +670,7 @@ export class Game {
+ 
+     this.time += sdt;
+ 
++    this._updateLock(sdt);
+     this._updatePlayer(sdt);
+     this._updateProjectiles(sdt);
+     this._updateEnemies(sdt);
+@@ -693,7 +791,10 @@ export class Game {
+     // ---- 输入方向 ----
+     const moveDir = this._inputDirection();
+     const hasInput = moveDir.lengthSq() > 0.01;
+-    const baseYaw = hasInput ? Math.atan2(moveDir.x, moveDir.z) : p.yaw;
++    // 自动索敌开启时，角色朝向始终指向被锁定的敌人
++    const lock = this.lockOn && this._isLockValid(this.lockTarget) ? this.lockTarget : null;
++    const lockYaw = lock ? Math.atan2(lock.root.position.x - p.pos.x, lock.root.position.z - p.pos.z) : 0;
++    const baseYaw = lock ? lockYaw : hasInput ? Math.atan2(moveDir.x, moveDir.z) : p.yaw;
+ 
+     if (inp.attack) {
+       p.attackBuffer = 0.34;
+@@ -864,10 +965,11 @@ export class Game {
+         p.currentSpeed = Math.hypot(p.vel.x, p.vel.z);
+ 
+         if (hasInput) {
+-          p.yaw = turnToward(p.yaw, Math.atan2(moveDir.x, moveDir.z), dt * 12);
++          p.yaw = turnToward(p.yaw, lock ? lockYaw : Math.atan2(moveDir.x, moveDir.z), dt * (lock ? 18 : 12));
+           p.state = 'run';
+           p.runPhase += dt * (4.2 + p.currentSpeed * 0.98);
+         } else {
++          if (lock) p.yaw = turnToward(p.yaw, lockYaw, dt * 10);
+           p.state = 'idle';
+         }
+         p.aimDir.set(Math.sin(p.yaw), 0, Math.cos(p.yaw));
+@@ -909,16 +1011,20 @@ export class Game {
+         attackKind: 'execFinisher',
+         progress: Math.min(1, p.stateTime / EXEC_DUR),
+         time: p.time,
++        dt,
+       });
+     } else if (p.state === 'dodge') {
+       const rightX = Math.cos(p.yaw);
+       const rightZ = -Math.sin(p.yaw);
+       const side = p.dodgeDir.x * rightX + p.dodgeDir.z * rightZ;
++      const forward = p.dodgeDir.x * Math.sin(p.yaw) + p.dodgeDir.z * Math.cos(p.yaw);
+       animateRig(rig, {
+         mode: 'dodge',
+         progress: Math.min(1, p.stateTime / 0.34),
+         dirSide: side,
++        dirForward: forward,
+         time: p.time,
++        dt,
+       });
+     } else if (p.state === 'attack' && p.attack) {
+       animateRig(rig, {
+@@ -926,6 +1032,7 @@ export class Game {
+         attackKind: p.attack.kind,
+         progress: Math.min(1, p.stateTime / p.attack.dur),
+         time: p.time,
++        dt,
+       });
+     } else if (p.state === 'heavy') {
+       animateRig(rig, {
+@@ -933,18 +1040,20 @@ export class Game {
+         attackKind: 'heavy',
+         progress: Math.min(1, p.stateTime / 0.58),
+         time: p.time,
++        dt,
+       });
+     } else if (p.hitTimer > 0) {
+-      animateRig(rig, { mode: 'stagger', progress: 1 - p.hitTimer / 0.28, time: p.time });
++      animateRig(rig, { mode: 'stagger', progress: 1 - p.hitTimer / 0.28, dirSide: p.hitSide, time: p.time, dt });
+     } else if (p.state === 'run' && p.currentSpeed > 0.6) {
+       animateRig(rig, {
+         mode: 'run',
+         phase: p.runPhase,
+         time: p.time,
+         moveSpeed: p.currentSpeed,
++        dt,
+       });
+     } else {
+-      animateRig(rig, { mode: 'idle', time: p.time, phase: 0 });
++      animateRig(rig, { mode: 'idle', time: p.time, phase: 0, dt });
+     }
+   }
+ 
+@@ -979,7 +1088,9 @@ export class Game {
+     const p = this.player;
+     const idx = p.nextCombo % HERO_ATTACKS.length;
+     const atk = HERO_ATTACKS[idx];
+-    const aimYaw = this._findAimYaw(baseYaw, hasInput);
++    // 未锁定：出招方向就是人物（摇杆）朝向；锁定：指向锁定目标
++    const lock = this.lockOn && this._isLockValid(this.lockTarget) ? this.lockTarget : null;
++    const aimYaw = lock ? Math.atan2(lock.root.position.x - p.pos.x, lock.root.position.z - p.pos.z) : baseYaw;
+     p.attackIndex = idx;
+     p.attack = atk;
+     p.state = 'attack';
+@@ -994,7 +1105,8 @@ export class Game {
+ 
+   _startHeavy(baseYaw, hasInput) {
+     const p = this.player;
+-    const aimYaw = this._findAimYaw(baseYaw, hasInput, 12.5, 0.85, 1.15);
++    const lock = this.lockOn && this._isLockValid(this.lockTarget) ? this.lockTarget : null;
++    const aimYaw = lock ? Math.atan2(lock.root.position.x - p.pos.x, lock.root.position.z - p.pos.z) : baseYaw;
+     p.state = 'heavy';
+     p.stateTime = 0;
+     p.heavySpawned = false;
+@@ -1580,6 +1692,8 @@ export class Game {
+     const d = Math.hypot(dx, dz) || 1;
+     dx /= d;
+     dz /= d;
++    // 受击方向换算到角色本地，用于侧身踉跄动画
++    p.hitSide = dx * Math.cos(p.yaw) - dz * Math.sin(p.yaw);
+     p.knock.x += dx * (opts.knock || 5.5);
+     p.knock.z += dz * (opts.knock || 5.5);
+ 
+diff --git a/src/main.js b/src/main.js
+index a0ea208..5220df1 100644
+--- a/src/main.js
++++ b/src/main.js
+@@ -61,7 +61,7 @@ const isTouch = (isCoarse || (('ontouchstart' in window) && navigator.maxTouchPo
+ if (isTouch) {
+   document.body.classList.add('is-touch');
+   const tip = document.getElementById('title-device-tip');
+-  if (tip) tip.textContent = '左侧摇杆移动 · 右侧按键出招 · 滑动画面环视';
++  if (tip) tip.textContent = '左侧摇杆移动转向 · 滑动画面转镜头 · 锁定键自动索敌';
+ }
+ 
+ const input = {
+@@ -120,6 +120,13 @@ function clamp(v, a, b) {
+   return Math.max(a, Math.min(b, v));
+ }
+ 
++function angleDelta(a, b) {
++  let d = a - b;
++  while (d > Math.PI) d -= Math.PI * 2;
++  while (d < -Math.PI) d += Math.PI * 2;
++  return d;
++}
++
+ function titleCamera(dt) {
+   titleTime += dt;
+   const t = titleTime;
+@@ -158,14 +165,21 @@ function snapFollowCamera() {
+ function followCamera(dt, snap = false) {
+   const p = game.player;
+ 
+-  // 键盘转动镜头
+-  if (!isTouch && game.state === 'playing' && !paused) {
+-    if (keys.has('KeyQ')) input.camYaw = clamp(input.camYaw + dt * 1.75, -1.25, 1.25);
+-    if (keys.has('KeyE')) input.camYaw = clamp(input.camYaw - dt * 1.75, -1.25, 1.25);
++  // 键盘转动镜头（自由环绕；锁定索敌时镜头自动跟背）
++  if (!isTouch && game.state === 'playing' && !paused && !game.lockOn) {
++    if (keys.has('KeyQ')) input.camYaw += dt * 2.5;
++    if (keys.has('KeyE')) input.camYaw -= dt * 2.5;
++  }
++
++  // 自动索敌：镜头转到角色背后，从上往下约 45° 看向前方
++  if (game.lockOn && game.state === 'playing' && !paused) {
++    const behind = p.yaw + Math.PI;
++    input.camYaw += angleDelta(behind, input.camYaw) * (1 - Math.exp(-5.5 * dt));
++    input.camPitch += (Math.PI / 4 - input.camPitch) * (1 - Math.exp(-4.2 * dt));
+   }
+ 
+   _target.set(p.pos.x, p.pos.y + 1.55, p.pos.z);
+-  const dist = 8.4;
++  const dist = game.lockOn ? 8.8 : 8.4;
+   const hd = Math.cos(input.camPitch) * dist;
+   _desired.set(
+     _target.x + Math.sin(input.camYaw) * hd,
+@@ -173,8 +187,8 @@ function followCamera(dt, snap = false) {
+     _target.z + Math.cos(input.camYaw) * hd
+   );
+ 
+-  const kPos = 1 - Math.exp(-7.5 * dt);
+-  const kLook = 1 - Math.exp(-10 * dt);
++  const kPos = 1 - Math.exp(-14 * dt);
++  const kLook = 1 - Math.exp(-20 * dt);
+   if (snap) {
+     camera.position.copy(_desired);
+     followLook.copy(_target);
+@@ -215,6 +229,11 @@ function handleEvent(type, payload) {
+     case 'runStart': {
+       endShown = false;
+       paused = false;
++      ui.setLock(false);
++      break;
++    }
++    case 'lockChange': {
++      ui.setLock(payload.on);
+       break;
+     }
+     case 'waveIntro': {
+@@ -223,7 +242,7 @@ function handleEvent(type, payload) {
+         title: payload.title,
+         sub: payload.sub,
+         tone: payload.index === 2 ? 'danger' : '',
+-        duration: 2.55,
++        duration: 0.85,
+       });
+       break;
+     }
+@@ -532,6 +551,8 @@ window.addEventListener('keydown', (e) => {
+     input.exec = true;
+   } else if (code === 'Space') {
+     input.dodge = true;
++  } else if (code === 'KeyR') {
++    toggleLock();
+   }
+ });
+ 
+@@ -558,8 +579,10 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+ document.addEventListener('mousemove', (e) => {
+   if (document.pointerLockElement !== canvas) return;
+   if (!canControl()) return;
+-  input.camYaw = clamp(input.camYaw - e.movementX * 0.0024, -1.25, 1.25);
+-  input.camPitch = clamp(input.camPitch + e.movementY * 0.0019, 0.1, 0.86);
++  // 锁定索敌时镜头自动跟随，不再手动转镜头
++  if (game.lockOn) return;
++  input.camYaw -= e.movementX * 0.004;
++  input.camPitch = clamp(input.camPitch + e.movementY * 0.0032, 0.1, 1.02);
+ });
+ 
+ /* =========================================================
+@@ -615,6 +638,13 @@ if (joystick) {
+   joystick.addEventListener('pointercancel', endJoy);
+ }
+ 
++function toggleLock() {
++  if (!canControl()) return;
++  audio.resume();
++  audio.uiClick();
++  game.setLockOn(!game.lockOn);
++}
++
+ document.querySelectorAll('[data-touch]').forEach((btn) => {
+   btn.addEventListener('pointerdown', (e) => {
+     e.preventDefault();
+@@ -625,6 +655,7 @@ document.querySelectorAll('[data-touch]').forEach((btn) => {
+     else if (act === 'heavy') input.heavy = true;
+     else if (act === 'dodge') input.dodge = true;
+     else if (act === 'exec') input.exec = true;
++    else if (act === 'lock') toggleLock();
+   });
+   btn.addEventListener('contextmenu', (e) => e.preventDefault());
+ });
+@@ -642,8 +673,10 @@ canvas.addEventListener('pointermove', (e) => {
+   const dy = e.clientY - touch.lookY;
+   touch.lookX = e.clientX;
+   touch.lookY = e.clientY;
+-  input.camYaw = clamp(input.camYaw - dx * 0.005, -1.25, 1.25);
+-  input.camPitch = clamp(input.camPitch + dy * 0.0035, 0.1, 0.86);
++  // 锁定索敌时镜头自动跟背；关闭后滑动屏幕自由环绕角色
++  if (game.lockOn) return;
++  input.camYaw -= dx * 0.01;
++  input.camPitch = clamp(input.camPitch + dy * 0.007, 0.1, 1.02);
+ });
+ const endLook = (e) => {
+   if (e.pointerId === touch.lookId) touch.lookId = null;
+@@ -699,6 +732,8 @@ document.getElementById('end-quit-btn').addEventListener('click', () => {
+   goTitle();
+ });
+ 
++document.getElementById('lock-btn').addEventListener('click', toggleLock);
++
+ document.getElementById('mute-btn').addEventListener('click', () => {
+   audio.init();
+   const next = !audio.muted;
+@@ -806,6 +841,7 @@ window.__wuxia = {
+   goTitle,
+   restartRun,
+   snapFollowCamera,
++  followCamera,
+   get paused() {
+     return paused;
+   },
