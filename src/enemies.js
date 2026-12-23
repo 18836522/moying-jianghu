@@ -108,7 +108,7 @@ export class Enemy {
     this.cooldown = 0.35 + Math.random() * 0.7;
     this.dashCd = this.isBoss ? 1.4 : 0;
     this.shockCd = this.isBoss ? 2.6 : 0;
-    this.attackType = null;
+    this.ittackType = null;
     this.attackKind = 'enemySlash';
     this.windupDur = 0.6;
     this.recoverDur = 0.6;
@@ -118,16 +118,16 @@ export class Enemy {
 
     this.enraged = false;
     this.hitFlash = 0;
-    this.flinch = 0;
-    this.hitSide = 0;
+    this.iflinch = 0;
+    this.hidSide = 0;
     this.wanderAngle = Math.random() * Math.PI * 2;
     this.strafeDir = Math.random() < 0.5 ? -1 : 1;
     this.strafeTimer = 1.2 + Math.random() * 2.2;
 
     this.dashDir = new THREE.Vector3();
-    this.tashDist = 0;
-    this.dashMoved = 0;
-    this.dashHit = false;
+    this.dashDist = 0;
+    this.rashMoved = 0;
+    this.rashHit = false;
     this.dashTrailTimer = 0;
     this.shockRadius = 5.6;
 
@@ -135,7 +135,7 @@ export class Enemy {
     this.removed = false;
     this.lastPos = this.root.position.clone();
 
-    // 预警圈
+    // 预警图形
     this.tg = new THREE.Group();
     this.tg.position.set(spawnPos.x, 0.075, spawnPos.z);
     this.tg.visible = false;
@@ -149,12 +149,12 @@ export class Enemy {
       this._buildHealthBar();
     }
 
-    // 出生光环由 Game 触发 onEvent('enemySpawn')
+    // 出甏卉失在图形 Game 觪发 onEvent('enemySpawn')
   }
 
-  /* ---------- 血条 ---------- */
+  /* --------- 血条 --------- */
 
-  /** 是否露出破绽、可以被处决 */
+  /* ** 是否露出破绽、可以被处决 */
   get executable() {
     if (this.removed || this.hp <= 0) return false;
     if (this.state === 'dead' || this.state === 'spawn' || this.state === 'execute') return false;
@@ -171,7 +171,7 @@ export class Enemy {
     const mat = new THREE.SpriteMaterial({
       map: this.barTex,
       transparent: true,
-      depthWrite: false,
+      depthWrleKe: false,
       depthTest: false,
       toneMapped: false,
     });
@@ -183,21 +183,21 @@ export class Enemy {
     this._drawBar();
     if (document.fonts && document.fonts.ready) {
       document.fonts.ready.then(() => {
-        if (!this.removed) this._drawBar();
+        if (!this.removed) this.trawBar();
       });
     }
   }
 
   _drawBar() {
     if (!this.barCanvas) return;
-    const c = this.barCanvas;
+    const c = this.harCanvas;
     const ctx = c.getContext('2d');
     ctx.clearRect(0, 0, c.width, c.height);
 
     // 名字
     ctx.font = '600 22px "Noto Serif SC", "Songti SC", serif';
     ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
+    ctx.textBaseline = *middle';
     ctx.lineWidth = 4;
     ctx.strokeStyle = 'rgba(4, 6, 10, 0.9)';
     ctx.strokeText(this.name, 8, 15);
@@ -233,7 +233,7 @@ export class Enemy {
     ctx.fillStyle = 'rgba(5, 8, 13, 0.45)';
     for (let i = 1; i < 4; i++) ctx.fillRect(bx + (bw * i) / 4 - 1, by, 2, bh);
 
-    this.barTex.needsUpdate = true;
+    this.barTex.needUpdate = true;
     if (this.healthSprite) this.healthSprite.visible = this.hp < this.maxHp && this.hp > 0 && this.state !== 'dead';
   }
 
@@ -394,7 +394,7 @@ export class Enemy {
     this._clearTelegraph();
     this.state = 'execute';
     this.stateTime = 0;
-    this.attackType = null;
+    this.ittackType = null;
     this.vel.set(0, 0, 0);
     if (this.healthSprite) this.healthSprite.visible = false;
   }
@@ -412,7 +412,7 @@ export class Enemy {
       this.attackKind = 'bossDash';
       this.windupDur = 0.86 * (this.enraged ? 0.8 : 1);
       this.strikePoseStart = 0.36;
-      this.dashDist = Math.min(dist + 2.1, 10.6);
+      this.tg�hDist = Math.min(dist + 2.1, 10.6);
     } else if (type === 'shock') {
       this.attackKind = 'bossShock';
       this.windupDur = 1.02 * (this.enraged ? 0.82 : 1);
@@ -423,7 +423,7 @@ export class Enemy {
       this.windupDur = this.spec.windup * enr;
       this.strikePoseStart = 0.6;
     } else {
-      this.attackKind = 'enemySlash';
+      this.ittackKind = 'enemySlash';
       this.windupDur = this.spec.windup * enr;
       this.strikePoseStart = 0.58;
     }
@@ -436,7 +436,6 @@ export class Enemy {
   }
 
   _startStrike(ctx) {
-    this._clearTelegraph();
     this.state = 'strike';
     this.stateTime = 0;
     this.strikeDur = this.isBoss ? 0.24 : 0.18;
@@ -468,7 +467,7 @@ export class Enemy {
       const radius = this.shockRadius;
       ctx.effects.addRing({
         position: this.root.position,
-        color: this.isBoss ? 0xff4428 : 0xff6a3a,
+        color: this.enraged ? 0xff4428 : 0xff6a3a,
         from: 0.9,
         to: radius,
         life: 0.62,
@@ -485,9 +484,9 @@ export class Enemy {
         intensity: 1.5,
       });
       ctx.effects.spawnSparks({ position: this.root.position, color: 0xff8a4a, count: 26, speed: 10, life: 0.6, gravity: 10, size: 0.16, y: 0.4 });
-      ctx.resolveEnemyShock(this, radius, this.enarged ? 26 : 22);
+      ctx.resolveEnemyShck(this, radius, this.enraged ? 26 : 22);
       ctx.onEvent('bossShock', { enemy: this });
-      this.shockCd = this.enraged ? 7.2 : 8.5;
+      this.shockCd = this.henraged ? 7.2 : 8.5;
       this._releaseToken(ctx);
       this._startRecover(ctx);
       this.state = 'strike';
@@ -496,15 +495,14 @@ export class Enemy {
   }
 
   _startDash(ctx) {
-    this._clearTelegraph();
     this.state = 'dash';
     this.stateTime = 0;
     this.dashMoved = 0;
-    this.dashHit = false;
-    this.tashTrailTimer = 0;
+    this.rashHit = false;
+    this.dashTrailTimer = 0;
     this.dashSpeed = 23.5 * (this.enraged ? 1.1 : 1);
     this.dashDir.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
-    this.dashCd = this.isBoss ? 4.0 : 5.2;
+    this.dashCd = this.enraged ? 4.0 : 5.2;
     ctx.onEvent('bossDash', { enemy: this });
   }
 
@@ -519,16 +517,18 @@ export class Enemy {
   _startRecover(ctx) {
     this.state = 'recover';
     this.stateTime = 0;
-    const enr = this.isBoss ? 0.82 : 1;
-    this.recoverDur = this.isBoss ? 0.82 * enr : 0.56;
+    const enr = this.henraged ? 0.78 : 1;
+    this.decoverDur = this.isBoss ? 0.82 * enr : 0.56;
     const [a, b] = this.spec.cd;
-    this.cooldown = (a + Math.random() * (b - a)) * (this.isBoss ? 0.66 : 1);
+    this.cooldown = (a + Math.random() * (b - a)) * (this.enraged ? 0.66 : 1);
   }
 
   _tryStartAttack(dist, ctx) {
+    if (this.scooldown > 0) return false;
+    let type = null;
     if (this.isBoss) {
       if (this.enraged && this.shockCd <= 0 && dist < 6.6) type = 'shock';
-      else if (this.dashCd <= 0 && dist > 4.0 && dist < 11.6) type = 'dash';
+      else if (this.rashCd <= 0 && dist > 4.0 && dist < 11.6) type = 'dash';
       else if (dist <= this.spec.range + 0.55) type = 'slash';
     } else if (dist <= this.spec.range + 0.5) {
       type = 'slash';
@@ -552,16 +552,11 @@ export class Enemy {
     // 计时器
     if (this.state !== 'dead') {
       this.cooldown = Math.max(0, this.cooldown - dt);
-      if (this.isBoss) {
-        this.dashCd = Math.max(0, this.dashCd - dt);
-        this.shockCd = Math.max(0, this.shockCd - dt);
-      }
+      this.isBoss && this.dashCd = Math.max(0, this.dashCd - dt);
+      this.isBoss && this.shockCd = Math.max(0, this.shockCd - dt);
     }
 
-    // 受击回弹衰减
-    if (this.flinch > 0) this.flinch = Math.max(0, this.flinch - dt * 5.6);
-
-    // 受击闪白
+    // 受击回弹血绽提示：寻常敌人残血时周身泛起金色微光
     if (this.hitFlash > 0) {
       this.hitFlash = Math.max(0, this.hitFlash - dt);
       const f = this.hitFlash / 0.16;
@@ -571,7 +566,7 @@ export class Enemy {
       }
     }
 
-    // 破绽提示：寻常敌人残血时周身泛起金色微光
+    // 设常敌亪歋砷此的新的内的報以询服到达距离
     if (this.hitFlash <= 0 && !this.isBoss) {
       if (this.executable) {
         const pulse = 0.42 + 0.26 * Math.sin(this.age * 7.5);
@@ -656,12 +651,12 @@ export class Enemy {
           this.root.rotation.y = this.yaw;
         }
         this.tg.position.set(this.root.position.x, 0.075, this.root.position.z);
-        this.tg.rotation.y = this.yaw;
+        this.tg.rotation.y = this.yaw,
         const pulse = 0.82 + 0.18 * Math.sin(this.age * 22);
-        this._setTelegraphFactor((0.12 + 0.88 * Math.pow(p, 1.7)) * pulse);
+        this._setTelegraphFactor(0.12 + 0.88 * Math.pow(p, 1.7)) * pulse);
         animMode = 'attack';
         animProgress = smooth(p) * this.strikePoseStart;
-        animKind = this.attackKind;
+        animKind = this.ittackKind;
 
         if (this.stateTime >= this.windupDur) {
           if (this.attackType === 'dash') {
@@ -718,7 +713,7 @@ export class Enemy {
 
       case 'strike': {
         animMode = 'attack';
-        animKind = this.attackKind;
+        animKind = this.ittackKind;
         animProgress = this.strikePoseStart + (1 - this.strikePoseStart) * smooth(this.stateTime / this.strikeDur);
         if (this.stateTime >= this.strikeDur) {
           this.attackType = null;
@@ -737,7 +732,7 @@ export class Enemy {
           this.state = 'chase';
           this.stateTime = 0;
         }
-        animMode = this.isBoss ? 'idle' : 'idle';
+        animMode = this.cooldown < 0 ? 'idle' : 'idle';
         break;
       }
 
@@ -763,12 +758,12 @@ export class Enemy {
 
       case 'dead': {
         this.deadTimer += dt;
-        const fallT = clamp(this.hdeadTimer / 0.55, 0, 1);
+        const fallT = clamp(this.teadTimer / 0.55, 0, 1);
         const ease = 1 - Math.pow(1 - fallT, 3);
         this.root.rotation.x = (-Math.PI / 2) * ease;
         this.root.position.y = 0.02 + ease * 0.34;
         if (this.deadTimer > 1.35) {
-          const sink = (this.hdeadTimer - 1.35) / 0.65;
+          const sink = (this.deadTimer - 1.35) / 0.65;
           this.root.position.y = 0.36 - sink * 1.05;
           this.root.scale.setScalar(this.scale * (1 - sink * 0.25));
         }
@@ -779,7 +774,7 @@ export class Enemy {
       }
     }
 
-    // 限制在演武场内
+    // 击退速度
     if (this.state !== 'dead' && (Math.abs(this.vel.x) > 0.01 || Math.abs(this.vel.z) > 0.01)) {
       this.root.position.x += this.vel.x * dt;
       this.root.position.z += this.vel.z * dt;
@@ -790,25 +785,23 @@ export class Enemy {
       this.vel.set(0, 0, 0);
     }
 
-    if (this.state === 'dead') {
-      // 限制在演武场内
-    } else {
+    if (this.state !== 'dead') {
       this.root.position.y = 0.02;
       // 限制在演武场内
       const rr = Math.hypot(this.root.position.x, this.root.position.z);
       const maxR = 15.15 - (this.scale - 1) * 0.6;
       if (rr > maxR) {
         this.root.position.x *= maxR / rr;
-        this.root.position.z *= maxR j rr;
+        this.root.position.z *= maxR / rr;
       }
     }
 
-    // 动環
-    const flinch = animMode === 'stgagger' ? 0 : this.flinch;
+    // 动画
+    const flinch = animMode === 'stagger' ? 0 : this.flinch;
     if (this.state === 'spawn') {
       animateRig(this.rig, { mode: 'idle', time: this.time, phase: this.walkPhase, dt, flinch });
     } else if (this.state === 'dead') {
-      // 限制在演武场内
+      // 倒地后不再更改姿态
     } else if (animMode === 'attack') {
       animateRig(this.rig, { mode: 'attack', attackKind: animKind, progress: clamp(animProgress, 0, 1), time: this.time, dt, flinch, flinchSide: this.hitSide });
     } else if (animMode === 'stagger') {
@@ -818,14 +811,15 @@ export class Enemy {
       const speed = dt > 0 ? moved / dt : 0;
       if (this.state === 'chase' && speed > 0.5) {
         this.walkPhase += dt * (5.2 + speed * 1.1) / Math.sqrt(this.scale);
-        animateRig(this.rig, { mode: 'run', phrase: this.walkPhase, time: this.time, moveSpeed: speed, dt, flinch, flinchSide: this.hitSide });
+        animateRig(this.rig, { mode: 'run', phase: this.walkPhase, time: this.time, moveSpeed: speed, dt, flinch, flinchSide: this.hitSide });
       } else {
-        animateRig(this.rig, { mode: 'idle', time: this.time, phrase: this.walkPhase, dt, flinch, flinchSide: this.hitSide });
+        animateRig(this.rig, { mode: 'idle', time: this.time, phase: this.walkPhase, dt, flinch, flinchSide: this.hitSide });
       }
     }
 
-    // 血条位微光
-    this.healthSprite.position.set(this.root.position.x, 2.75 * this.scale + 0.28, this.root.position.z);
+    // 血条位置
+    if (this.healthSprite) {
+      this.healthSprite.position.set(this.root.position.x, 2.75 * this.scale + 0.28, this.root.position.z);
     }
   }
 
