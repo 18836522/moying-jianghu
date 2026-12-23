@@ -1,5 +1,22 @@
 node_modules/
+tools/node_modules/
 dist/
 *.log
 .DS_Store
 shot-*.png
+
+android/build/
+.hsk/
+
+# 敏感：签名密钥、交接包、部署配置，禁止提交或公开
+android/keystore.jks
+handoff/
+moying-handoff.zip
+moying-site.zip
+.env
+.env.*
+!.env.example
+
+# 中间产物
+models/_work/
+dl.pid

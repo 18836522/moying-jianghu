@@ -1,0 +1,17 @@
+{
+  "name": "moying-hero-tools",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "减面、绑骨蒙皮、披风调色工具，用于重新生成 public/models/hero.glb",
+  "scripts": {
+    "build": "bash build.sh"
+  },
+  "dependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "meshoptimizer": "0.25.0",
+    "sharp": "^0.35.6"
+  }
+}
