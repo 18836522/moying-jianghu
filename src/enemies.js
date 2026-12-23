@@ -118,6 +118,8 @@ export class Enemy {
 
     this.enraged = false;
     this.hitFlash = 0;
+    this.flinch = 0;
+    this.hitSide = 0;
     this.wanderAngle = Math.random() * Math.PI * 2;
     this.strafeDir = Math.random() < 0.5 ? -1 : 1;
     this.strafeTimer = 1.2 + Math.random() * 2.2;
@@ -317,6 +319,11 @@ export class Enemy {
 
     this.hp -= amount;
     this.hitFlash = 0.16;
+    this.flinch = Math.max(this.flinch, opts.interrupt ? 0.55 : 1);
+    if (dir) {
+      // å—å‡»æ–¹å‘æ¢ç®—åˆ°æ•Œäººæœ¬åœ°ï¼Œç”¨äºŽå—å‡»å›žå¼¹
+      this.hitSide = dir.x * Math.cos(this.yaw) - dir.z * Math.sin(this.yaw);
+    }
     this._drawBar();
 
     if (this.hp <= 0) {
@@ -347,6 +354,7 @@ export class Enemy {
         this.state = 'stagger';
         this.stateTime = 0;
         this.attackType = null;
+        this.strifeDir = Math.random() < 0.5 ? -1 : 1;
         this.cooldown = Math.max(this.cooldown, 0.55);
       }
     }
@@ -356,7 +364,7 @@ export class Enemy {
   _enrage(ctx) {
     this.enraged = true;
     this.shockCd = Math.min(this.shockCd, 0.45);
-    this.cooldown = Math.min(this.cooldown, 0.25);
+      this.cooldown = Math.min(this.cooldown, 0.25);
     // èµ¤ç›®ä¸Žè¡€åˆƒ
     this.rig.mats.glow.color.setRGB(2.4, 0.42, 0.2);
     this.rig.mats.blade.emissive.setHex(0xff2a12);
@@ -376,463 +384,10 @@ export class Enemy {
     this._clearTelegraph();
     this.state = 'dead';
     this.deadTimer = 0;
+    this.state = 'dead';
     this.attackType = null;
     if (this.healthSprite) this.healthSprite.visible = false;
     ctx.onEnemyDeath(this);
   }
 
-  /** è¢«ä¸»è§’é”å®šå¤„å†³ï¼šåœæ­¢è¡ŒåŠ¨ï¼Œç­‰å¾…æœ€åŽä¸€å‡» */
-  beginExecute(ctx) {
-    this._releaseToken(ctx);
-    this._clearTelegraph();
-    this.state = 'execute';
-    this.stateTime = 0;
-    this.attackType = null;
-    this.vel.set(0, 0, 0);
-    if (this.healthSprite) this.healthSprite.visible = false;
-  }
-
-  /* ---------- AI çŠ¶æ€åˆ‡æ¢ ---------- */
-
-  _startWindup(type, dist, ctx) {
-    this.attackType = type;
-    this.state = 'windup';
-    this.stateTime = 0;
-    this.heldToken = true;
-
-    const enr = this.enraged ? 0.82 : 1;
-    if (type === 'dash') {
-      this.attackKind = 'bossDash';
-      this.windupDur = 0.86 * (this.enraged ? 0.8 : 1);
-      this.strikePoseStart = 0.36;
-      this.dashDist = Math.min(dist + 2.1, 10.6);
-    } else if (type === 'shock') {
-      this.attackKind = 'bossShock';
-      this.windupDur = 1.02 * (this.enraged ? 0.82 : 1);
-      this.strikePoseStart = 0.62;
-      this.shockRadius = this.enraged ? 6.5 : 5.6;
-    } else if (this.isBoss) {
-      this.attackKind = 'bossSlash';
-      this.windupDur = this.spec.windup * enr;
-      this.strikePoseStart = 0.6;
-    } else {
-      this.attackKind = 'enemySlash';
-      this.windupDur = this.spec.windup * enr;
-      this.strikePoseStart = 0.58;
-    }
-
-    this._setupTelegraph(type);
-    this.tg.position.set(this.root.position.x, 0.075, this.root.position.z);
-    this.tg.rotation.y = this.yaw;
-    this._setTelegraphFactor(0.15);
-    ctx.onEvent('enemyWindup', { enemy: this, type, big: this.isBoss });
-  }
-
-  _startStrike(ctx) {
-    this._clearTelegraph();
-    this.state = 'strike';
-    this.stateTime = 0;
-    this.strikeDur = this.isBoss ? 0.24 : 0.18;
-
-    if (this.attackType === 'slash') {
-      const range = this.spec.range + 0.42;
-      const arc = this.spec.arc + 0.34;
-      ctx.effects.addArc({
-        position: this.root.position,
-        yaw: this.yaw,
-        radius: range * 0.98,
-        arc,
-        inner: 0.5,
-        color: this.isBoss ? 0xff5a36 : 0xff7d58,
-        y: this.isBoss ? 1.3 : 1.05,
-        tilt: 0.08,
-        intensity: 1.9,
-        life: 0.26,
-        from: 0.72,
-        to: 1.12,
-      });
-      ctx.resolveEnemyMelee(this, range, arc, this.spec.damage * (this.enraged ? 1.12 : 1));
-      ctx.onEvent('enemySwing', { enemy: this, big: this.isBoss });
-      this._releaseToken(ctx);
-      this._startRecover(ctx);
-      this.state = 'strike';
-      this.stateTime = 0;
-    } else if (this.attackType === 'shock') {
-      const radius = this.shockRadius;
-      ctx.effects.addRing({
-        position: this.root.position,
-        color: this.enraged ? 0xff4428 : 0xff6a3a,
-        from: 0.9,
-        to: radius,
-        life: 0.62,
-        thickness: 0.16,
-        intensity: 2.2,
-      });
-      ctx.effects.addRing({
-        position: this.root.position,
-        color: 0xffb070,
-        from: 0.4,
-        to: radius * 0.82,
-        life: 0.5,
-        delay: 0.05,
-        intensity: 1.5,
-      });
-      ctx.effects.spawnSparks({ position: this.root.position, color: 0xff8a4a, count: 26, speed: 10, life: 0.6, gravity: 10, size: 0.16, y: 0.4 });
-      ctx.resolveEnemyShock(this, radius, this.enraged ? 26 : 22);
-      ctx.onEvent('bossShock', { enemy: this });
-      this.shockCd = this.enraged ? 7.2 : 8.5;
-      this._releaseToken(ctx);
-      this._startRecover(ctx);
-      this.state = 'strike';
-      this.stateTime = 0;
-    }
-  }
-
-  _startDash(ctx) {
-    this._clearTelegraph();
-    this.state = 'dash';
-    this.stateTime = 0;
-    this.dashMoved = 0;
-    this.dashHit = false;
-    this.dashTrailTimer = 0;
-    this.dashSpeed = 23.5 * (this.enraged ? 1.1 : 1);
-    this.dashDir.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
-    this.dashCd = this.enraged ? 4.0 : 5.2;
-    ctx.onEvent('bossDash', { enemy: this });
-  }
-
-  _endDash(ctx) {
-    this._releaseToken(ctx);
-    this.state = 'strike';
-    this.stateTime = 0;
-    this.strikeDur = 0.22;
-    this.strikePoseStart = 0.62;
-  }
-
-  _startRecover(ctx) {
-    this.state = 'recover';
-    this.stateTime = 0;
-    const enr = this.enraged ? 0.78 : 1;
-    this.recoverDur = this.isBoss ? 0.82 * enr : 0.56;
-    const [a, b] = this.spec.cd;
-    this.cooldown = (a + Math.random() * (b - a)) * (this.enraged ? 0.66 : 1);
-  }
-
-  _tryStartAttack(dist, ctx) {
-    if (this.cooldown > 0) return false;
-    let type = null;
-    if (this.isBoss) {
-      if (this.enraged && this.shockCd <= 0 && dist < 6.6) type = 'shock';
-      else if (this.dashCd <= 0 && dist > 4.0 && dist < 11.6) type = 'dash';
-      else if (dist <= this.spec.range + 0.55) type = 'slash';
-    } else if (dist <= this.spec.range + 0.5) {
-      type = 'slash';
-    }
-    if (!type) return false;
-    if (!ctx.acquireToken(this)) return false;
-    this._startWindup(type, dist, ctx);
-    return true;
-  }
-
-  /* ---------- æ¯å¸§æ›´æ–° ---------- */
-
-  update(dt, ctx) {
-    if (this.removed) return;
-    const player = ctx.player;
-    this.age += dt;
-    this.time += dt;
-    this.stateTime += dt;
-    this.lastPos.copy(this.root.position);
-
-    // è®¡æ—¶å™¨
-    if (this.state !== 'dead') {
-      this.cooldown = Math.max(0, this.cooldown - dt);
-      if (this.isBoss) {
-        this.dashCd = Math.max(0, this.dashCd - dt);
-        this.shockCd = Math.max(0, this.shockCd - dt);
-      }
-    }
-
-    // å—å‡»é—ªç™½
-    if (this.hitFlash > 0) {
-      this.hitFlash = Math.max(0, this.hitFlash - dt);
-      const f = this.hitFlash / 0.16;
-      for (const m of this.rig.flashMats) {
-        m.emissive.setRGB(1, 0.82, 0.66);
-        m.emissiveIntensity = f * 1.25;
-      }
-    }
-
-    // ç ´ç»½æç¤ºï¼šå¯»å¸¸æ•Œäººæ®‹è¡€æ—¶å‘¨èº«æ³›èµ·é‡‘è‰²å¾®å…‰
-    if (this.hitFlash <= 0 && !this.isBoss) {
-      if (this.executable) {
-        const pulse = 0.42 + 0.26 * Math.sin(this.age * 7.5);
-        for (const m of this.rig.flashMats) {
-          m.emissive.setRGB(1, 0.74, 0.34);
-          m.emissiveIntensity = pulse;
-        }
-        this._glowing = true;
-      } else if (this._glowing) {
-        for (const m of this.rig.flashMats) m.emissiveIntensity = 0;
-        this._glowing = false;
-      }
-    }
-
-    let animMode = 'idle';
-    let animProgress = 0;
-    let animKind = this.attackKind;
-    let moveSpeed = 0;
-
-    const dx = player.pos.x - this.root.position.x;
-    const dz = player.pos.z - this.root.position.z;
-    const dist = Math.hypot(dx, dz) || 0.001;
-    const targetYaw = Math.atan2(dx, dz);
-
-    switch (this.state) {
-      case 'spawn': {
-        const t = clamp(this.stateTime / this.spawnDuration, 0, 1);
-        const back = 1 + 1.35 * Math.pow(t - 1, 3) + 0.35 * Math.pow(t - 1, 2);
-        this.root.scale.setScalar(Math.max(0.01, this.scale * back));
-        this.yaw = turnToward(this.yaw, targetYaw, dt * 3.5);
-        this.root.rotation.y = this.yaw;
-        if (t >= 1) {
-          this.state = 'chase';
-          this.stateTime = 0;
-          this.root.scale.setScalar(this.scale);
-        }
-        animMode = 'idle';
-        break;
-      }
-
-      case 'chase': {
-        this.yaw = turnToward(this.yaw, targetYaw, dt * (this.isBoss ? 4.8 : 6.4));
-        this.root.rotation.y = this.yaw;
-        if (this._tryStartAttack(dist, ctx)) {
-          animMode = 'attack';
-          animProgress = 0;
-          animKind = this.attackKind;
-          break;
-        }
-        const desired = this.isBoss ? 2.55 : Math.max(1.35, this.spec.range * 0.7 + 0.25);
-        const speed = this.spec.speed * (this.enraged ? 1.16 : 1);
-        if (dist > desired + 0.3) {
-          const step = speed * dt;
-          this.root.position.x += (dx / dist) * step;
-          this.root.position.z += (dz / dist) * step;
-          moveSpeed = speed;
-        } else if (dist < desired - 0.75) {
-          const step = speed * 0.55 * dt;
-          this.root.position.x -= (dx / dist) * step;
-          this.root.position.z -= (dz / dist) * step;
-          moveSpeed = speed * 0.55;
-        } else {
-          this.strafeTimer -= dt;
-          if (this.strafeTimer <= 0) {
-            this.strafeDir *= -1;
-            this.strafeTimer = 1.1 + Math.random() * 2.1;
-          }
-          const strafeSpeed = speed * 0.42;
-          const step = strafeSpeed * dt;
-          this.root.position.x += (dz / dist) * this.strafeDir * step;
-          this.root.position.z += (-dx / dist) * this.strafeDir * step;
-          moveSpeed = strafeSpeed;
-        }
-        break;
-      }
-
-      case 'windup': {
-        // å‰æ‘‡æœ«å°¾ä¹‹å‰æŒç»­é¢å‘çŽ©å®¶
-        const p = clamp(this.stateTime / this.windupDur, 0, 1);
-        if (p < 0.86) {
-          this.yaw = turnToward(this.yaw, targetYaw, dt * (this.isBoss ? 3.6 : 4.8));
-          this.root.rotation.y = this.yaw;
-        }
-        this.tg.position.set(this.root.position.x, 0.075, this.root.position.z);
-        this.tg.rotation.y = this.yaw;
-        const pulse = 0.82 + 0.18 * Math.sin(this.age * 22);
-        this._setTelegraphFactor((0.12 + 0.88 * Math.pow(p, 1.7)) * pulse);
-        animMode = 'attack';
-        animProgress = smooth(p) * this.strikePoseStart;
-        animKind = this.attackKind;
-
-        if (this.stateTime >= this.windupDur) {
-          if (this.attackType === 'dash') {
-            this._startDash(ctx);
-            animMode = 'attack';
-            animProgress = this.strikePoseStart;
-          } else {
-            this._startStrike(ctx);
-            animMode = 'attack';
-            animProgress = this.strikePoseStart;
-          }
-        }
-        break;
-      }
-
-      case 'dash': {
-        const step = this.dashSpeed * dt;
-        this.root.position.x += this.dashDir.x * step;
-        this.root.position.z += this.dashDir.z * step;
-        this.dashMoved += step;
-
-        // å†²åˆºæ®‹å½±
-        this.dashTrailTimer -= dt;
-        if (this.dashTrailTimer <= 0) {
-          ctx.effects.spawnGhost(this.root, { color: 0xff5432, life: 0.24, opacity: 0.24 });
-          this.dashTrailTimer = 0.055;
-        }
-
-        // å†²æ’žåˆ¤å®š
-        if (!this.dashHit) {
-          const ddx = player.pos.x - this.root.position.x;
-          const ddz = player.pos.z - this.root.position.z;
-          if (Math.hypot(ddx, ddz) < this.radius + 0.78) {
-            this.dashHit = true;
-            ctx.resolveEnemyDash(this, this.spec.damage * 1.15 * (this.enraged ? 1.1 : 1));
-          }
-        }
-
-        animMode = 'attack';
-        animKind = 'bossDash';
-        animProgress = this.strikePoseStart + Math.min(1, this.stateTime / 0.17) * 0.26;
-
-        // æ’žå‡ºå°è¾¹æˆ–åˆ°è¾¾è·ç¦»
-        const r = Math.hypot(this.root.position.x, this.root.position.z);
-        const atEdge = r > 15.2;
-        if (this.dashMoved >= this.dashDist || this.stateTime > 0.6 || atEdge) {
-          this._endDash(ctx);
-          animMode = 'attack';
-          animKind = 'bossDash';
-          animProgress = 0.62;
-        }
-        break;
-      }
-
-      case 'strike': {
-        animMode = 'attack';
-        animKind = this.attackKind;
-        animProgress = this.strikePoseStart + (1 - this.strikePoseStart) * smooth(this.stateTime / this.strikeDur);
-        if (this.stateTime >= this.strikeDur) {
-          this.attackType = null;
-          this._startRecover(ctx);
-          animMode = 'idle';
-        }
-        break;
-      }
-
-      case 'recover': {
-        if (dist < 8) {
-          this.yaw = turnToward(this.yaw, targetYaw, dt * 2.2);
-          this.root.rotation.y = this.yaw;
-        }
-        if (this.stateTime >= this.recoverDur) {
-          this.state = 'chase';
-          this.stateTime = 0;
-        }
-        animMode = this.cooldown < 0 ? 'idle' : 'idle';
-        break;
-      }
-
-      case 'stagger': {
-        animMode = 'stagger';
-        animProgress = clamp(this.stateTime / 0.36, 0, 1);
-        if (this.stateTime >= 0.36) {
-          this.state = 'chase';
-          this.stateTime = 0;
-        }
-        break;
-      }
-
-      case 'execute': {
-        // è¢«å¤„å†³ï¼šåƒµç«‹å¾…æ¯™
-        animMode = 'stagger';
-        animProgress = 0.55 + 0.32 * Math.sin(this.age * 4.2);
-        this.root.rotation.x = 0;
-        this.root.position.y = 0.02;
-        this.vel.set(0, 0, 0);
-        break;
-      }
-
-      case 'dead': {
-        this.deadTimer += dt;
-        const fallT = clamp(this.deadTimer / 0.55, 0, 1);
-        const ease = 1 - Math.pow(1 - fallT, 3);
-        this.root.rotation.x = (-Math.PI / 2) * ease;
-        this.root.position.y = 0.02 + ease * 0.34;
-        if (this.deadTimer > 1.35) {
-          const sink = (this.deadTimer - 1.35) / 0.65;
-          this.root.position.y = 0.36 - sink * 1.05;
-          this.root.scale.setScalar(this.scale * (1 - sink * 0.25));
-        }
-        if (this.deadTimer > 2.0) {
-          this.removed = true;
-        }
-        break;
-      }
-    }
-
-    // å‡»é€€é€Ÿåº¦
-    if (this.state !== 'dead' && (Math.abs(this.vel.x) > 0.01 || Math.abs(this.vel.z) > 0.01)) {
-      this.root.position.x += this.vel.x * dt;
-      this.root.position.z += this.vel.z * dt;
-      const damp = Math.exp(-7.5 * dt);
-      this.vel.x *= damp;
-      this.vel.z *= damp;
-    } else {
-      this.vel.set(0, 0, 0);
-    }
-
-    if (this.state !== 'dead') {
-      this.root.position.y = 0.02;
-      // é™åˆ¶åœ¨æ¼”æ­¦åœºå†…
-      const rr = Math.hypot(this.root.position.x, this.root.position.z);
-      const maxR = 15.15 - (this.scale - 1) * 0.6;
-      if (rr > maxR) {
-        this.root.position.x *= maxR / rr;
-        this.root.position.z *= maxR / rr;
-      }
-    }
-
-    // åŠ¨ç”»
-    if (this.state === 'spawn') {
-      animateRig(this.rig, { mode: 'idle', time: this.time, phase: this.walkPhase });
-    } else if (this.state === 'dead') {
-      // å€’åœ°åŽä¸å†æ›´æ”¹å§¿æ€
-    } else if (animMode === 'attack') {
-      animateRig(this.rig, { mode: 'attack', attackKind: animKind, progress: clamp(animProgress, 0, 1), time: this.time });
-    } else if (animMode === 'stagger') {
-      animateRig(this.rig, { mode: 'stagger', progress: animProgress, time: this.time });
-    } else {
-      const moved = this.root.position.distanceTo(this.lastPos);
-      const speed = dt > 0 ? moved / dt : 0;
-      if (this.state === 'chase' && speed > 0.5) {
-        this.walkPhase += dt * (5.2 + speed * 1.1) / Math.sqrt(this.scale);
-        animateRig(this.rig, { mode: 'run', phase: this.walkPhase, time: this.time, moveSpeed: speed });
-      } else {
-        animateRig(this.rig, { mode: 'idle', time: this.time, phase: this.walkPhase });
-      }
-    }
-
-    // è¡€æ¡ä½ç½®
-    if (this.healthSprite) {
-      this.healthSprite.position.set(this.root.position.x, 2.75 * this.scale + 0.28, this.root.position.z);
-    }
-  }
-
-  dispose() {
-    this.removed = true;
-    this.scene.remove(this.root);
-    this.scene.remove(this.tg);
-    this._clearTelegraph();
-    if (this.healthSprite) {
-      this.scene.remove(this.healthSprite);
-      this.healthSprite.material.dispose();
-      if (this.barTex) this.barTex.dispose();
-    }
-    this.root.traverse((obj) => {
-      if (obj.isMesh) {
-        if (obj.geometry) obj.geometry.dispose();
-      }
-    });
-  }
-}
+  /** è¢¢¯ž:§–ºÛ–ï’â·Ž¢þS–n{šb¿–B›¦ƒš"C’ò“–ºÏŽ(€€€¨¼(€‰•¥¹á•ÕÑ”¡Ñà¤ì(€€€Ñ¡¥Ì¹}É•±•…Í•Q½­•¸¡Ñà¤ì(€€€Ñ¡¥Ì¹}±•…ÉQ•±•É…Á  ¤ì(€€€Ñ¡¥Ì¹ÍÑ…Ñ”€ô€•á•ÕÑ”œì(€€€Ñ¡¥Ì¹ÍÑ…Ñ•Q¥µ”€ô€Àì(€€€Ñ¡¥Ì¹…ÑÑ…­QåÁ”€ô¹Õ±°ì(€€€Ñ¡¥Ì¹Ù•°¹Í•Ð À°€À°€À¤ì(€€€¥˜€¡Ñ¡¥Ì¹¡•…±Ñ¡MÁÉ¥Ñ”¤Ñ¡¥Ì¹¡•…±Ñ¡MÁÉ¥Ñ”¹Ù¥Í¥‰±”€ô™…±Í”ì(€ô((€€¼¨€´´´´´´´´´´$ƒž*Û––"š6ˆ€´´´´´´´´´´€¨¼((€}ÍÑ…ÉÑ]¥¹‘ÕÀ¡ÑåÁ”°‘¥ÍÐ°Ñà¤ì(€€€Ñ¡¥Ì¹…ÑÑ…­QåÁ”€ôÑåÁ”ì(€€€Ñ¡¥Ì¹ÍÑ…Ñ”€ô€Ý¥¹‘ÕÀœì(€€€Ñ¡¥Ì¹ÍÑ…Ñ•Q¥µ”€ô€Àì(€€€Ñ¡¥Ì¹¡•±‘Q½­•¸€ôÑÉÕ”ì((€€€½¹ÍÐ•¹È€ôÑ¡¥Ì¹•¹É…•€ü€À¸àÈ€è€Äì(€€€¥˜€¡ÑåÁ”€ôôô€‘…Í œ¤ì(€€€€€Ñ¡¥Ì¹…ÑÑ…­-¥¹€ô€‰½ÍÍ…Í œì(€€€€€Ñ¡¥Ì¹Ý¥¹‘ÕÁÕÈ€ô€À¸àØ€¨€¡Ñ¡¥Ì¹•¹É…•€ü€À¸à€è€Ä¤ì(€€€€€Ñ¡¥Ì¹ÍÑÉ¥­•A½Í•MÑ…ÉÐ€ô€À¸ÌØì(€€€€€Ñ¡¥Ì¹‘…Í¡¥ÍÐ€ô5…Ñ ¹µ¥¸¡‘¥ÍÐ€¬€È¸Ä°€ÄÀ¸Ø¤ì(€€€ô•±Í”¥˜€¡ÑåÁ”€ôôô€Í¡½¬œ¤ì(€€€€€Ñ¡¥Ì¹…ÑÑ…­-¥¹€ô€‰½ÍÍM¡½¬œì(€€€€€Ñ¡¥Ì¹Ý¥¹‘ÕÁÕÈ€ô€Ä¸ÀÈ€¨€¡Ñ¡¥Ì¹•¹É…•€ü€À¸àÈ€è€Ä¤ì(€€€€€Ñ¡¥Ì¹ÍÑÉ¥­•A½Í•MÑ…ÉÐ€ô€À¸ØÈì(€€€€€Ñ¡¥Ì¹Í¡½­I…‘¥ÕÌ€ôÑ¡¥Ì¹•¹É…•€ü€Ø¸Ô€è€Ô¸Øì(€€€ô•±Í”¥˜€¡Ñ¡¥Ì¹¥Í	½ÍÌ¤ì(€€€€€Ñ¡¥Ì¹…ÑÑ…­-¥¹€ô€‰½ÍÍM±…Í œì(€€€€€Ñ¡¥Ì¹Ý¥¹‘ÕÁÕÈ€ôÑ¡¥Ì¹ÍÁ•Œ¹Ý¥¹‘ÕÀ€¨•¹Èì(€€€€€Ñ¡¥Ì¹ÍÑÉ¥­•A½Í•MÑ…ÉÐ€ô€À¸Øì(€€€ô•±Í”ì(€€€€€Ñ¡¥Ì¹…ÑÑ…­-¥¹€ô€•¹•µåM±…Í œì(€€€€€Ñ¡¥Ì¹Ý¥¹‘ÕÁÕÈ€ôÑ¡¥Ì¹ÍÁ•Œ¹Ý¥¹‘ÕÀ€¨•¹Èì(€€€€€Ñ¡¥Ì¹ÍÑÉ¥­•A½Í•MÑ…ÉÐ€ô€À¸Ôàì(€€€ô((€€€Ñ¡¥Ì¹}Í•ÑÕÁQ•±•É…Á ¡ÑåÁ”¤ì(€€€Ñ¡¥Ì¹Ñœ¹Á½Í¥Ñ¥½¸¹Í•Ð¡Ñ¡¥Ì¹É½½Ð¹Á½Í¥Ñ¥½¸¹à°€À¸ÀÜÔ°Ñ¡¥Ì¹É½½Ð¹Á½Í¥Ñ¥½¸¹è¤ì(€€€Ñ¡¥Ì¹Ñœ¹É½Ñ…Ñ¥½¸¹ä€ôÑ¡¥Ì¹å…Üì(€€€Ñ¡¥Ì¹}Í•ÑQ•±•É…Á¡…Ñ½È À¸ÄÔ¤ì(€€€Ñà¹½¹Ù•¹Ð •¹•µå]¥¹‘ÕÀœ°ì•¹•µäèÑ¡¥Ì°ÑåÁ”°‰¥œèÑ¡¥Ì¹¥Í	½ÍÌô¤ì(€ô((€}ÍÑ…ÉÑMÑÉ¥­”¡Ñà¤ì(€€€Ñ¡¥Ì¹}±•…ÉQ•±•É…Á  ¤ì(€€€Ñ¡¥Ì¹ÍÑ…Ñ”€ô€ÍÑÉ¥­”œì(€€€Ñ¡¥Ì¹ÍÑ…Ñ•Q¥µ”€ô€Àì(€€€Ñ¡¥Ì¹ÍÑÉ¥­•ÕÈ€ôÑ¡¥Ì¹¥Í	½ÍÌ€ü€À¸ÈÐ€è€À¸Äàì((€€€¥˜€¡Ñ¡¥Ì¹…ÑÑ…­QåÁ”€ôôô€Í±…Í œ¤ì(€€€€€½¹ÍÐÉ…¹”€ôÑ¡¥Ì¹ÍÁ•Œ¹É…¹”€¬€À¸ÐÈì(€€€€€½¹ÍÐ…ÉŒ€ôÑ¡¥Ì¹ÍÁ•Œ¹…ÉŒ€¬€À¸ÌÐì(€€€€€Ñà¹•™™•ÑÌ¹…‘‘ÉŒ¡ì(€€€€€€€Á½Í¥Ñ¥½¸èÑ¡¥Ì¹É½½Ð¹Á½Í¥Ñ¥½¸°(€€€€€€€å…ÜèÑ¡¥Ì¹å…Ü°(€€€€€€€É…‘¥ÕÌèÉ…¹”€¨€À¸äà°(€€€€€€€…ÉŒ°(€€€€€€€¥¹¹•Èè€À¸Ô°(€€€€€€€½±½ÈèÑ¡¥Ì¹¥Í	½ÍÌ€ü€Áá™˜Õ„ÌØ€è€Áá™˜ÝÔà°(€€€€€€€äèÑ¡¥Ì¹¥Í	½ÍÌ€ü€Ä¸Ì€è€Ä¸ÀÔ°(€€€€€€€Ñ¥±Ðè€À¸Àà°(€€€€€€€¥¹Ñ•¹Í¥Ñäè€Ä¸ä°(€€€€€€€±¥™”è€À¸ÈØ°(€€€€€€€™É½´è€À¸ÜÈ°(€€€€€€€Ñ¼è€Ä¸ÄÈ°(€€€€€ô¤ì(€€€€€Ñà¹É•Í½±Ù•¹•µå5•±•”¡Ñ¡¥Ì°É…¹”°…ÉŒ°Ñ¡¥Ì¹ÍÁ•Œ¹‘…µ…”€¨€¡Ñ¡¥Ì¹•¹É…•€ü€Ä¸ÄÈ€è€Ä¤¤ì(€€€€€Ñà¹½¹Ù•¹Ð •¹•µåMÝ¥¹œœ°ì•¹•µäèÑ¡¥Ì°‰¥œèÑ¡¥Ì¹¥Í	½ÍÌô¤ì(€€€€€Ñ¡¥Ì¹}É•±•…Í•Q½­•¸¡Ñà¤ì(€€€€€Ñ¡¥Ì¹}ÍÑ…ÉÑI•½Ù•È¡Ñà¤ì(€€€€€Ñ¡¥Ì¹ÍÑ…Ñ”€ô€ÍÑÉ¥­”œì(€€€€€Ñ¡¥Ì¹ÍÑ…Ñ•Q¥µ”€ô€Àì(€€€ô•±Í”¥˜€¡Ñ¡¥Ì¹…ÑÑ…­QåÁ”€ôôô€Í¡½¬œ¤ì(€€€€€½¹ÍÐÉ…‘¥ÕÌ€ôÑ¡¥Ì¹Í¡½­I…‘¥ÕÌì(€€€€€Ñà¹•™™•ÑÌ¹…‘‘I¥¹œ¡ì(€€€€€€€Á½Í¥Ñ¥½¸èÑ¡¥Ì¹É½½Ð¹Á½Í¥Ñ¥½¸°(€€€€€€€½±½ÈèÑ¡¥Ì¹•¹É…•€ü€Áá™˜ÐÐÈà€è€Áá™˜Ù„Í„°(€€€€€€€™É½´è€À¸ä°(€€€€€€€Ñ¼èÉ…‘¥ÕÌ°(€€€€€€€±¥™”è€À¸ØÈ°(€€€€€€€Ñ¡¥­¹•ÍÌè€À¸ÄØ°(€€€€€€€¥¹Ñ•¹Í¥Ñäè€È¸È°(€€€€€ô¤ì(€€€€€Ñà¹•™™•ÑÌ¹…‘‘I¥¹œ¡ì(€€€€€€€Á½Í¥Ñ¥½¸èÑ¡¥Ì¹É½½Ð¹Á½Í¥Ñ¥½¸°(€€€€€€€½±½Èè€Áá™™ˆÀÜÀ°(€€€€€€€™É½´è€À¸Ð°(€€€€€€€Ñ¼èÉ…‘¥ÕÌ€¨€À¸àÈ°(€€€€€€€±¥™”è€À¸Ô°(€€€€€€€‘•±…äè€À¸ÀÔ°(€€€€€€€¥¹Ñ•¹Í¥Ñäè€Ä¸Ô°(€€€€€ô¤ì(€€€€€Ñà¹•™™•ÑÌ¹ÍÁ…Ý¹MÁ…É­Ì¡ìÁ½Í¥Ñ¥½¸èÑ¡¥Ì¹É½½Ð¹Á½Í¥Ñ¥½¸°½±½Èè€Áá™˜á„Ñ„°½Õ¹Ðè€ÈØ°ÍÁ••è€ÄÀ°±¥™”è€À¸Ø°É…Ù¥Ñäè€ÄÀ°Í¥é”è€À¸ÄØ°äè€À¸Ðô¤ì(€€€€€Ñà¹É•Í½±Ù•¹•µåM¡½¬¡Ñ¡¥Ì°ÁÉ…‘¥ÕÌ°Ñ¡¥Ì¹•¹É…•€ü€ÈØ€è€ÈÈ¤ì(€€€€€Ñà¹½¹Ù•¹Ð ‰½ÍÍM¡½¬œ°ì•¹•µäèÑ¡¥Ìô¤ì(€€€€€Ñ¡¥Ì¹Í¡½­€ôÑ¡¥Ì¹•¹É…•€ü€Ü¸È€è€à¸Ôì(€€€€€Ñ¡¥Ì¹}É•±•…Í•Q½­•¸¡Ñà¤ì(€€€€€Ñ¡¥Ì¹}ÍÑ…ÉÑI•½Ù•È¡Ñà¤ì(€€€€€Ñ¡¥Ì¹ÍÑ…Ñ”€ô€ÍÑÉ¥­”œì(€€€€€Ñ¡¥Ì¹ÍÑ…Ñ•Q¥µ”€ô€Àì(€€€ô(€€€ô((€}ÍÑ…ÉÑ…Í ¡Ñà¤ì(€€€Ñ¡¥Ì¹}±•…ÉQ•±•É…Á  ¤ì(€€€Ñ¡¥Ì¹ÍÑ…Ñ”€ô€‘…Í œì(€€€Ñ¡¥Ì¹ÍÑ…Ñ•Q¥µ”€ô€Àì(€€€Ñ¡¥Ì¹‘…Í¡5½Ù•€ô€Àì(€€€Ñ¡¥Ì¹‘…Í¡!¥Ð€ô™…±Í”ì(€€€Ñ¡¥Ì¹‘…Í¡QÉ…¥±Q¥µ•È€ô€Àì(€€€Ñ¡¥Ì¹‘…Í¡MÁ••€ô€ÈÌ¸Ô€¨€¡Ñ¡¥Ì¹•¹É…•€ü€Ä¸Ä€è€Ä¤ì(€€€Ñ¡¥Ì¹‘…Í¡¥È¹Í•Ð¡5…Ñ ¹Í¥¸¡Ñ¡¥Ì¹å…Ü¤°€À°5…Ñ ¹½Ì¡Ñ¡¥Ì¹å…Ü¤¤ì(€€€Ñ¡¥Ì¹‘…Í¡€ôÑ¡¥Ì¹•¹É…•€ü€Ð¸À€è€Ô¸Èì(€€€Ñà¹½¹Ù•¹Ð ‰½ÍÍ…Í œ°ì•¹•µäèÑ¡¥Ìô¤ì(€ô((€}•¹‘…Í ¡Ñà¤ì(€€€Ñ¡¥Ì¹}É•±•…Í•Q½­•¸¡Ñà¤ì(€€€Ñ¡¥Ì¹ÍÑ…Ñ”€ô€ÍÑÉ¥­”œì(€€€Ñ¡¥Ì¹ÍÑ…Ñ•Q¥µ”€ô€Àì(€€€Ñ¡¥Ì¹ÍÑÉ¥­•ÕÈ€ô€À¸ÈÈì(€€€Ñ¡¥Ì¹ÍÑÉ¥­•A½Í•MÑ…ÉÐ€ô€À¸ØÈì(€ô((€}ÍÑ…ÉÑI•½Ù•È¡Ñà¤ì(€€€Ñ¡¥Ì¹ÍÑ…Ñ”€ô€É•½Ù•Èœì(€€€Ñ¡¥Ì¹ÍÑ…Ñ•Q¥µ”€ô€Àì(€€€½¹ÍÐ•¹È€ôÑ¡¥Ì¹•¹É…•€ü€À¸Üà€è€Äì(€€€Ñ¡¥Ì¹É•½Ù•ÉÕÈ€ôÑ¡¥Ì¹¥Í	½ÍÌ€ü€À¸àÈ€¨•¹È€è€À¸ÔØì(€€€½¹ÍÐm„°‰t€ôÑ¡¥Ì¹ÍÁ•Œ¹ì(€€€Ñ¡¥Ì¹Í¡½­€ôÑ¡¥Ì¹¥Í	½ÍÌ€ü5…Ñ ¹µ¥¸¡Ñ¡¥Ì¹Í¡½­°€À¸ÐÔ¤€èÑ¡¥Ì¹Í¡½­ì(€€€Ñ¡¥Ì¹ÍÑÉ¥™•¥È€ô5…Ñ ¹É…¹‘½´ ¤€ð€À¸Ô€ü€´Ä€è€Äì(€€€Ñ¡¥Ì¹Í¡½­I…‘¥ÕÌ€ôÑ¡¥Ì¹•¹É…•€ü€Ø¸Ô€è€Ô¸Øì(€€€Ñ¡¥Ì¹½½±‘½Ý¸€ô€¡”€¬5…Ñ ¹É…¹‘½´ ¤€¨€¡ˆ€´„¤¤€¨€¡Ñ¡¥Ì¹•¹É…•€ü€À¸ØØ€è€Ä¤ì(€ô((€}ÑÉåMÑ…ÉÑÑÑ…¬¡‘¥ÍÐ°Ñà¤ì(€€€¥˜€¡Ñ¡¥Ì¹Í¡½­€ø€À¤É•ÑÕÉ¸™…±Í”ì(€€€¥˜€¡Ñ¡¥Ì¹½½±‘½Ý¸€ø€À¤É•ÑÕÉ¸™…±Í”ì(€€€±•ÐÑåÁ”€ô¹Õ±°ì(€€€¥˜€¡Ñ¡¥Ì¹¥Í	½ÍÌ¤ì(€€€€€¥˜€¡Ñ¡¥Ì¹•¹É…•€˜˜Ñ¡¥Ì¹Í¡½­€ðô€À€˜˜‘¥ÍÐ€ð€Ø¸Ø¤ÑåÁ”€ô€Í¡½¬œì(€€€€€•±Í”¥˜€¡Ñ¡¥Ì¹Í¡½­€ðô€À€˜˜‘¥ÍÐ€ø€Ð¸À€˜˜‘¥ÍÐ€ð€ÄÄ¸Ø¤ÑåÁ”€ô€‘…Í œì(€€€€€•±Í”¥˜€¡‘¥ÍÐ€ðôÑ¡¥Ì¹ÍÁ•Œ¹É…¹”€¬€À¸ÔÔ¤ÑåÁ”€ô€Í±…Í œì(€€€ô•±Í”¥˜€¡‘¥ÍÐ€ðôÑ¡¥Ì¹ÍÁ•Œ¹É…¹”€¬€À¸Ô¤ì(€€€€€ÑåÁ”€ô€Í±…Í œì(€€€ô(€€€¥˜€ …ÑåÁ”¤É•ÑÕÉ¸™…±Í”ì(€€€¥˜€ …Ñà¹…ÅÕ¥É•Q½­•¸¡Ñ¡¥Ì¤¤É•ÑÕÉ¸™…±Í”ì(€€€Ñ¡¥Ì¹}ÍÑ…ÉÑ]¥¹‘ÕÀ¡ÑåÁ”°‘¥ÍÐ°Ñà¤ì(€€€É•ÑÕÉ¸ÑÉÕ”ì(€ô((€€¼¨€´´´´´´´´´´ƒ¦î«–>ß–r£–B;šr|€´´´´´´´´´´€¨¼((€ÕÁ‘…Ñ”¡‘Ð°Ñà¤ì(€€€¥˜€¡Ñ¡¥Ì¹É•µ½Ù•¤É•ÑÕÉ¸ì(€€€½¹ÍÐÁ±…å•È€ôÑà¹Á±…å•Èì(€€€Ñ¡¥Ì¹…”€¬ô‘Ðì(€€€Ñ¡¥Ì¹Ñ¥µ”€¬ô‘Ðì(€€€Ñ¡¥Ì¹ÍÑ…Ñ•Q¥µ”€¬ô‘Ðì(€€€Ñ¡¥Ì¹±…ÍÑA½Ì¹½Áä¡Ñ¡¥Ì¹É½½Ð¹Á½Í¥Ñ¥½¸¤ì((€€€€¼¼ƒ¢º‡š^Û–f¦€(€€€¥˜€¡Ñ¡¥Ì¹ÍÑ…Ñ”€„ôô€‘•…œ¤ì(€€€€€Ñ¡¥Ì¹Í¡½­€ô5…Ñ ¹µ…à À°Ñ¡¥Ì¹Í¡½­€´‘Ð¤ì(€€€€€Ñ¡¥Ì¹½½±‘½Ý¸€ô5…Ñ ¹µ…à À°Ñ¡¥Ì¹½½±‘½Ý¸€´‘Ð¤ì(€€€€€Ñ¡¥Ì¹‘…Í¡€ô5…Ñ ¹µ…à À°Ñ¡¥Ì¹‘…Í¡€´‘Ð¤ì(€€€ô((€€€€¼¼ƒ–>_–ï¦^«žfô(€€€¥˜€¡Ñ¡¥Ì¹¡¥Ñ±…Í €ø€À¤Ñ¡¥Ì¹¡¥Ñ±…Í €ô5…Ñ ¹µ…à À°Ñ¡¥Ì¹¡¥Ñ±…Í €´‘Ð¤ì((€€€€¼¼ƒž‚Óžî÷š>Cž’ë¾òk–¾ï–âãšV3’êëšº/¢†š^Û–F£¢ê¯šÎo¢Öß¦G¢&Ë–ú»–$(€€€¥˜€¡Ñ¡¥Ì¹¡¥Ñ±…Í €ðô€À€˜˜€…Ñ¡¥Ì¹¥Í	½ÍÌ¤ì(€€€€€¥˜€¡Ñ¡¥Ì¹•á•ÕÑ…‰±”¤ì(€€€€€€€½¹ÍÐÁÕ±Í”€ô€À¸ÐÈ€¬€À¸ÈØ€¨5…Ñ ¹Í¥¸¡Ñ¡¥Ì¹…”€¨€Ü¸Ô¤ì(€€€€€€€™½È€¡½¹ÍÐ´½˜Ñ¡¥Ì¹É¥œ¹™±…Í¡5…ÑÌ¤ì(€€€€€€€€€´¹•µ¥ÍÍ¥Ù”¹Í•ÑI Ä°€À¸ÜÐ°€À¸ÌÐ¤ì(€€€€€€€€€´¹•µ¥ÍÍ¥Ù•%¹Ñ•¹Í¥Ñä€ôÁÕ±Í”ì(€€€€€€€ô(€€€€€€€Ñ¡¥Ì¹}±½Ý¥¹œ€ôÑÉÕ”ì(€€€€€ô•±Í”¥˜€¡Ñ¡¥Ì¹}±½Ý¥¹œ¤ì(€€€€€€€™½È€¡½¹ÍÐ´½˜Ñ¡¥Ì¹É¥œ¹™±…Í¡5…ÑÌ¤´¹•µ¥ÍÍ¥Ù•%¹Ñ•¹Í¥Ñä€ô€Àì(€€€€€€€Ñ¡¥Ì¹}±½Ý¥¹œ€ô™…±Í”ì(€€€€€ô(€€€ô((€€€±•Ð…¹¥µ5½‘”€ô€¥‘±”œì(€€€±•Ð…¹¥µAÉ½É•ÍÌ€ô€Àì(€€€±•Ð…¹¥µ-¥¹€ôÑ¡¥Ì¹…ÑÑ…­-¥¹ì(€€€±•Ðµ½Ù•MÁ••€ô€Àì((€€€½¹ÍÐ‘à€ôÁ±…å•È¹Á½Ì¹à€´Ñ¡¥Ì¹É½½Ð¹Á½Í¥Ñ¥½¸¹àì(€€€½¹ÍÐ‘è€ôÁ±…å•È¹Á½Ì¹è€´Ñ¡¥Ì¹É½½Ð¹Á½Í¥Ñ¥½¸¹èì(€€€½¹ÍÐ‘¥ÍÐ€ô5…Ñ ¹¡åÁ½Ð¡‘à°‘è¤ñð€À¸ÀÀÄì(€€€½¹ÍÐÑ…É•Ñe…Ü€ô5…Ñ ¹…Ñ…¸È¡‘à°‘è¤ì((€€€ÍÝ¥Ñ €¡Ñ¡¥Ì¹ÍÑ…Ñ”¤ì(€€€€€…Í”€ÍÁ…Ý¸œèì(€€€€€€€½¹ÍÐÐ€ô±…µÀ¡Ñ¡¥Ì¹ÍÑ…Ñ•Q¥µ”€¼Ñ¡¥Ì¹ÍÁ…Ý¹ÕÉ…Ñ¥½¸°€À°€Ä¤ì(€€€€€€€½¹ÍÐ‰…¬€ô€Ä€¬€Ä¸ÌÔ€¨5…Ñ ¹Á½Ü¡Ð€´€Ä°€Ì¤€¬€À¸ÌÔ€¨5…Ñ ¹Á½Ü¡Ð€´€Ä°€È¤ì(€€€€€€€Ñ¡¥Ì¹É½½Ð¹Í…±”¹Í•ÑM…±…È¡5…Ñ ¹µ…à À¸ÀÄ°Ñ¡¥Ì¹Í…±”€¨‰…¬¤¤ì(€€€€€€€Ñ¡¥Ì¹å…Ü€ôÑÕÉ¹Q½Ý…É¡Ñ¡¥Ì¹å…Ü°Ñ…É•Ñe…Ü°‘Ð€¨€Ì¸Ô¤ì(€€€€€€€Ñ¡¥Ì¹É½½Ð¹É½Ñ…Ñ¥½¸¹ä€ôÑ¡¥Ì¹å…Üì(€€€€€€€¥˜€¡Ð€øô€Ä¤ì(€€€€€€€€€Ñ¡¥Ì¹ÍÑ…Ñ”€ô€¡…Í”œì(€€€€€€€€€Ñ¡¥Ì¹ÍÑ…Ñ•Q¥µ”€ô€Àì(€€€€€€€€€Ñ¡¥Ì¹É½½Ð¹Í…±”¹Í•ÑM…±…È¡Ñ¡¥Ì¹Í…±”¤ì(€€€€€€€ô(€€€€€€€…¹¥µ5½‘”€ô€¥‘±”œì(€€€€€€€‰É•…¬ì(€€€€€ô((€€€€€…Í”€¡…Í”œèì(€€€€€€€Ñ¡¥Ì¹å…Ü€ôÑÕÉ¹Q½Ý…É¡Ñ¡¥Ì¹å…Ü°Ñ…É•Ñe…Ü°‘Ð€¨€¡Ñ¡¥Ì¹¥Í	½ÍÌ€ü€Ð¸à€è€Ø¸Ð¤¤ì(€€€€€€€Ñ¡¥Ì¹É½½Ð¹É½Ñ…Ñ¥½¸¹ä€ôÑ¡¥Ì¹å…Üì(€€€€€€€¥˜€¡Ñ¡¥Ì¹}ÑÉåMÑ…ÉÑÑÑ…¬¡‘¥ÍÐ°Ñà¤¤ì(€€€€€€€€€…¹¥µ5½‘”€ô€…ÑÑ…¬œì(€€€€€€€€€…¹¥µAÉ½É•ÍÌ€ô€Àì(€€€€€€€€€…¹¥µ-¥¹€ôÑ¡¥Ì¹…ÑÑ…­-¥¹ì(€€€€€€€€€‰É•…¬ì(€€€€€€€ô(€€€€€€€½¹ÍÐ‘•Í¥É•€ôÑ¡¥Ì¹¥Í	½ÍÌ€ü€È¸ÔÔ€è5…Ñ ¹µ…à Ä¸ÌÔ°Ñ¡¥Ì¹ÍÁ•Œ¹É…¹”€¨€À¸Ü€¬€À¸ÈÔ¤ì(€€€€€€€½¹ÍÐÍÁ••€ôÑ¡¥Ì¹ÍÁ•Œ¹ÍÁ••€¨€¡Ñ¡¥Ì¹•¹É…•€ü€Ä¸ÄØ€è€Ä¤ì(€€€€€€€¥˜€¡‘¥ÍÐ€ø‘•Í¥É•€¬€À¸Ì¤ì(€€€€€€€€€½¹ÍÐÍÑ•À€ôÍÁ••€¨‘Ðì(€€€€€€€€€Ñ¡¥Ì¹É½½Ð¹Á½Í¥Ñ¥½¸¹à€¬ô€¡‘à€¼‘¥ÍÐ¤€¨ÍÑ•Àì(€€€€€€€€€Ñ¡¥Ì¹É½½Ð¹Á½Í¥Ñ¥½¸¹è€¬ô€¡‘è€¼‘¥ÍÐ¤€¨ÍÑ•Àì(€€€€€€€€€µ½Ù•MÁ••€ôÍÁ••ì(€€€€€€€ô•±Í”¥˜€¡‘¥ÍÐ€ð‘•Í¥É•€´€À¸ÜÔ¤ì(€€€€€€€€€½¹ÍÐÍÑ•À€ôÍÁ••€¨€À¸ÔÔ€¨‘Ðì(€€€€€€€€€Ñ¡¥Ì¹É½½Ð¹Á½Í¥Ñ¥½¸¹à€´ô€¡‘à€¼‘¥ÍÐ¤€¨ÍÑ•Àì(€€€€€€€€€Ñ¡¥Ì¹É½½Ð¹Á½Í¥Ñ¥½¸¹è€´ô€¡‘è€¼‘¥ÍÐ¤€¨ÍÑ•Àì(€€€€€€€€€µ½Ù•MÁ••€ôÍÁ••€¨€À¸ÔÔì(€€€€€€€ô•±Í”ì(€€€€€€€€€Ñ¡¥Ì¹ÍÑÉ…™•Q¥µ•È€´ô‘Ðì(€€€€€€€€€¥˜€¡Ñ¡¥Ì¹ÍÑÉ…™•Q¥µ•È€ðô€À¤ì(€€€€€€€€€€€Ñ¡¥Ì¹ÍÑÉ…™•¥È€¨ô€´Äì(€€€€€€€€€€€Ñ¡¥Ì¹ÍÑÉ…™•Q¥µ•È€ô€Ä¸Ä€¬5…Ñ ¹É…¹‘½´ ¤€¨€È¸Äì(€€€€€€€€€ô(€€€€€€€€€½¹ÍÐÍÑÉ…™•MÁ••€ôÍÁ••€¨€À¸ÐÈì(€€€€€€€€€½¹ÍÐÍÑ•À€ôÍÑÉ…™•MÁ••€¨‘Ðì(€€€€€€€€€Ñ¡¥Ì¹É½½Ð¹Á½Í¥Ñ¥½¸¹à€¬ô€¡‘è€¼‘¥ÍÐ¤€¨Ñ¡¥Ì¹ÍÑÉ…™•¥È€¨ÍÑ•Àì(€€€€€€€€€Ñ¡¥Ì¹É½½Ð¹Á½Í¥Ñ¥½¸¹è€¬ô€ µ‘à€¼‘¥ÍÐ¤€¨Ñ¡¥Ì¹ÍÑÉ…™•¥È€¨ÍÑ•Àì(€€€€€€€€€µ½Ù•MÁ••€ôÍÑÉ…™•MÁ••ì(€€€€€€€ô(€€€€€€€‰É•…¬ì(€€€€€ô((€€€€€…Í”€Ý¥¹‘ÕÀœèì(€€€€€€€€¼¼ƒ–&7šFšr¯–Âû’æ/–&7š2žî·¦v‹–BGž:§–ºØ(€€€€€€€½¹ÍÐÀ€ô±…µÀ¡Ñ¡¥Ì¹ÍÑ…Ñ•Q¥µ”€¼Ñ¡¥Ì¹Ý¥¹‘ÕÁÕÈ°€À°€Ä¤ì(€€€€€€€¥˜€¡À€ð€À¸àØ¤ì(€€€€€€€€€Ñ¡¥Ì¹å…Ü€ôÑÕÉ¹Q½Ý…É¡Ñ¡¥Ì¹å…Ü°Ñ…É•Ñe…Ü°‘Ð€¨€¡Ñ¡¥Ì¹¥Í	½ÍÌ€ü€Ì¸Ø€è€Ð¸à¤¤ì(€€€€€€€€€Ñ¡¥Ì¹É½½Ð¹É½Ñ…Ñ¥½¸¹ä€ôÑ¡¥Ì¹å…Üì(€€€€€€€ô(€€€€€€€Ñ¡¥Ì¹Œ¹Á½Í¥Ñ¥½¸¹Í•Ð¡Ñ¡¥Ì¹É½½Ð¹Á½Í¥Ñ¥½¸¹à°€À¸ÀÜÔ°Ñ¡¥Ì¹É½½Ð¹Á½Í¥Ñ¥½¸¹è¤ì(€€€€€€€Ñ¡¥Ì¹Ñœ¹É½Ñ…Ñ¥½¸¹ä€ôÑ¡¥Ì¹å…Üì(€€€€€€€½¹ÍÐÁÕ±Í”€ô€À¸àÈ€¬€À¸Äà€¨5…Ñ ¹Í¥¸¡Ñ¡¥Ì¹…”€¨€ÈÈ¤ì(€€€€€€€Ñ¡¥Ì¹}Í•ÑQ•±•É…Á¡…Ñ½È  À¸ÄÈ€¬€À¸àà€¨5…Ñ ¹Á½Ü¡À°€Ä¸Ü¤¤€¨ÁÕ±Í”¤ì(€€€€€€€…¹¥µ5½‘”€ô€…ÑÑ…¬œì(€€€€€€€…¹¥µAÉ½É•ÍÌ€ôÍµ½½Ñ ¡À¤€¨Ñ¡¥Ì¹ÍÑÉ¥­•A½Í•MÑ…ÉÐì(€€€€€€€…¹¥µ-¥¹€ôÑ¡¥Ì¹…ÑÑ…­-¥¹ì((€€€€€€€¥˜€¡Ñ¡¥Ì¹ÍÑ…Ñ•Q¥µ”€øôÑ¡¥Ì¹Ý¥¹‘ÕÁÕÈ¤ì(€€€€€€€€€¥˜€¡Ñ¡¥Ì¹…ÑÑ…­QåÁ”€ôôô€‘…Í œ¤ì(€€€€€€€€€€€Ñ¡¥Ì¹}ÍÑ…ÉÑ…Í ¡Ñà¤ì(€€€€€€€€€€€…¹¥µ5½‘”€ô€…ÑÑ…¬œì(€€€€€€€€€€€…¹¥µAÉ½É•ÍÌ€ôÑ¡¥Ì¹ÍÑÉ¥­•A½Í•MÑ…ÉÐì(€€€€€€€€€ô•±Í”ì(€€€€€€€€€€€Ñ¡¥Ì¹}ÍÑ…ÉÑMÑÉ¥­”¡Ñà¤ì(€€€€€€€€€€€…¹¥µ5½‘”€ô€…ÑÑ…¬œì(€€€€€€€€€€€…¹¥µAÉ½É•ÍÌ€ôÑ¡¥Ì¹ÍÑÉ¥­•A½Í•MÑ…ÉÐì(€€€€€€€€€ô(€€€€€€€ô(€€€€€€€‰É•…¬ì(€€€€€ô((€€€€€…Í”€‘…Í œèì(€€€€€€€½¹ÍÐÍÑ•À€ôÑ¡¥Ì¹‘…Í¡MÁ••€¨‘Ðì(€€€€€€€Ñ¡¥Ì¹É½½Ð¹Á½Í¥Ñ¥½¸¹à€¬ôÑ¡¥Ì¹‘…Í¡¥È¹à€¨ÍÑ•Àì(€€€€€€€Ñ¡¥Ì¹É½½Ð¹Á½Í¥Ñ¥½¸¹è€¬ôÑ¡¥Ì¹‘…Í¡¥È¹è€¨ÍÑ•Àì(€€€€€€€Ñ¡¥Ì¹‘…Í¡5½Ù•€¬ôÍÑ•Àì((€€€€€€€€¼¼ƒ–Ë–"ëšº/–öÄ(€€€€€€€Ñ¡¥Ì¹‘…Í¡QÉ…¥±Q¥µ•È€´ô‘Ðì(€€€€€€€¥˜€¡Ñ¡¥Ì¹‘…Í¡QÉ…¥±Q¥µ•È€ðô€À¤ì(€€€€€€€€€Ñà¹•™™•ÑÌ¹ÍÁ…Ý¹¡½ÍÐ¡Ñ¡¥Ì¹É½½Ð°ì½±½Èè€Áá™˜ÔÐÌÈ°±¥™”è€À¸ÈÐ°½Á…¥Ñäè€À¸ÈÐô¤ì(€€€€€€€€€Ñ¡¥Ì¹‘…Í¡QÉ…¥±Q¥µ•È€ô€À¸ÀÔÔì(€€€€€€€ô((€€€€€€€€¼¼ƒ–ËšJ{–"“–ºh(€€€€€€€¥˜€ …Ñ¡¥Ì¹‘…Í¡!¥Ð¤ì(€€€€€€€€€½¹ÍÐ‘‘à€ôÁ±…å•È¹Á½Ì¹à€´Ñ¡¥Ì¹É½½Ð¹Á½Í¥Ñ¥½¸¹àì(€€€€€€€€€½¹ÍÐ‘‘è€ôÁ±…å•È¹Á½Ì¹è€´Ñ¡¥Ì¹É½½Ð¹Á½Í¥Ñ¥½¸¹èì(€€€€€€€€€¥˜€¡5…Ñ ¹¡åÁ½Ð¡‘‘à°‘‘è¤€ðÑ¡¥Ì¹É…‘¥ÕÌ€¬€À¸Üà¤ì(€€€€€€€€€€€Ñ¡¥Ì¹‘…Í¡!¥Ð€ôÑÉÕ”ì(€€€€€€€€€€€Ñà¹É•Í½±Ù•¹•µå…Í ¡Ñ¡¥Ì°Ñ¡¥Ì¹ÍÁ•Œ¹‘…µ…”€¨€Ä¸ÄÔ€¨€¡Ñ¡¥Ì¹•¹É…•€ü€Ä¸Ä€è€Ä¤¤ì(€€€€€€€€€ô(€€€€€€€ô((€€€€€€€…¹¥µ5½‘”€ô€…ÑÑ…¬œì(€€€€€€€…¹¥µ-¥¹€ô€‰½ÍÍ…Í œì(€€€€€€€…¹¥µAÉ½É•ÍÌ€ôÑ¡¥Ì¹ÍÑÉ¥­•A½Í•MÑ…ÉÐ€¬5…Ñ ¹µ¥¸ Ä°Ñ¡¥Ì¹ÍÑ…Ñ•Q¥µ”€¼€À¸ÄÜ¤€¨€À¸ÈØì((€€€€€€€€¼¼ƒšJ{–ë–>Ã¢úçš"[–"Ã¢úû¢Þwžšì(€€€€€€€½¹ÍÐÈ€ô5…Ñ ¹¡åÁ½Ð¡Ñ¡¥Ì¹É½½Ð¹Á½Í¥Ñ¥½¸¹à°Ñ¡¥Ì¹É½½Ð¹Á½Í¥Ñ¥½¸¹è¤ì(€€€€€€€½¹ÍÐ…Ñ‘”€ôÈ€ø€ÄÔ¸Èì(€€€€€€€¥˜€¡Ñ¡¥Ì¹‘…Í¡5½Ù•€øôÑ¡¥Ì¹‘…Í¡¥ÍÐñðÑ¡¥Ì¹ÍÑ…Ñ•Q¥µ”€ø€À¸Øñð…Ñ‘”¤ì(€€€€€€€€€Ñ¡¥Ì¹}•¹‘…Í ¡Ñà¤ì(€€€€€€€€€…¹¥µ5½‘”€ô€…ÑÑ…¬œì(€€€€€€€€€…¹¥µ-¥¹€ô€‰½ÍÍ…Í œì(€€€€€€€€€…¹¥µAÉ½É•ÍÌ€ô€À¸ØÈì(€€€€€€€ô(€€€€€€€‰É•…¬ì(€€€€€ô((€€€€€…Í”€ÍÑÉ¥­”œèì(€€€€€€€…¹¥µ5½‘”€ô€…ÑÑ…¬œì(€€€€€€€…¹¥µ-¥¹€ôÑ¡¥Ì¹…ÑÑ…­-¥¹ì(€€€€€€€…¹¥µAÉ½É•ÍÌ€ôÑ¡¥Ì¹ÍÑÉ¥­•A½Í•MÑ…ÉÐ€¬€ Ä€´Ñ¡¥Ì¹ÍÑÉ¥­•A½Í•MÑ…ÉÐ¤€¨Íµ½½Ñ ¡Ñ¡¥Ì¹ÍÑ…Ñ•Q¥µ”€¼Ñ¡¥Ì¹ÍÑÉ¥­•ÕÈ¤ì(€€€€€€€¥˜€¡Ñ¡¥Ì¹ÍÑ…Ñ•Q¥µ”€øôÑ¡¥Ì¹ÍÑÉ¥­•ÕÈ¤ì(€€€€€€€€€Ñ¡¥Ì¹…ÑÑ…­QåÁ”€ô¹Õ±°ì(€€€€€€€€€Ñ¡¥Ì¹}ÍÑ…ÉÑI•½Ù•È¡Ñà¤ì(€€€€€€€€€…¹¥µ5½‘”€ô€¥‘±”œì(€€€€€€€ô(€€€€€€€‰É•…¬ì(€€€€€ô((€€€€€…Í”€É•½Ù•Èœèì(€€€€€€€¥˜€¡‘¥ÍÐ€ð€à¤ì(€€€€€€€€€Ñ¡¥Ì¹å…Ü€ôÑÕÉ¹Q½Ý…É¡Ñ¡¥Ì¹å…Ü°Ñ…É•Ñe…Ü°‘Ð€¨€È¸È¤ì(€€€€€€€€€Ñ¡¥Ì¹É½½Ð¹É½Ñ…Ñ¥½¸¹ä€ôÑ¡¥Ì¹å…Üì(€€€€€€€ô(€€€€€€€¥˜€¡Ñ¡¥Ì¹ÍÑ…Ñ•Q¥µ”€øôÑ¡¥Ì¹É•½Ù•ÉÕÈ¤ì(€€€€€€€€€Ñ¡¥Ì¹ÍÑ…Ñ”€ô€¡…Í”œì(€€€€€€€€€Ñ¡¥Ì¹ÍÑ…Ñ•Q¥µ”€ô€Àì(€€€€€€€ô(€€€€€€€…¹¥µ5½‘”€ôÑ¡¥Ì¹Í¡½­€ð€À€ü€¥‘±”œ€è€¥‘±”œì(€€€€€€€‰É•…¬ì(€€€€€ô((€€€€€…Í”€ÍÑ…•Èœèì(€€€€€€€…¹¥µ5½‘”€ô€ÍÑ…•Èœì(€€€€€€€…¹¥µAÉ½É•ÍÌ€ô±…µÀ¡Ñ¡¥Ì¹ÍÑ…Ñ•Q¥µ”€¼€À¸ÌØ°€À°€Ä¤ì(€€€€€€€¥˜€¡Ñ¡¥Ì¹ÍÑ…Ñ•Q¥µ”€øô€À¸ÌØ¤ì(€€€€€€€€€Ñ¡¥Ì¹ÍÑ…Ñ”€ô€¡…Í”œì(€€€€€€€€€Ñ¡¥Ì¹ÍÑ…Ñ•Q¥µ”€ô€Àì(€€€€€€€ô(€€€€€€€‰É•…¬ì(€€€€€ô((€€€€€…Í”€•á•ÕÑ”œèì(€€€€€€€€¼¼ƒ¢Š¯–’–Ï¾òk–×ž®+–úšž`(€€€€€€€…¹¥µ5½‘”€ô€ÍÑ…•Èœì(€€€€€€€…¹¥µAÉ½É•ÍÌ€ô€À¸ÔÔ€¬€À¸ÌÈ€¨5…Ñ ¹Í¥¸¡Ñ¡¥Ì¹…”€¨€Ð¸È¤ì(€€€€€€€Ñ¡¥Ì¹É½½Ð¹É½Ñ…Ñ¥½¸¹à€ô€Àì(€€€€€€€Ñ¡¥Ì¹É½½Ð¹Á½Í¥Ñ¥½¸¹ä€ô€À¸ÀÈì(€€€€€€€Ñ¡¥Ì¹Ù•°¹Í•Ð À°€À°€À¤ì(€€€€€€€‰É•…¬ì(€€€€€ô((€€€€€…Í”€‘•…œèì(€€€€€€€Ñ¡¥Ì¹‘•…‘Q¥µ•È€¬ô‘Ðì(€€€€€€€½¹ÍÐ™…±±P€ô±…µÀ¡Ñ¡¥Ì¹‘•…‘Q¥µ•È€¼€À¸ÔÔ°€À°€Ä¤ì(€€€€€€€½¹ÍÐ•…Í”€ô€Ä€´5…Ñ »÷rƒÒfÆÅBÂ2“°¢F†—2ç&ö÷Bç&÷FF–öâç‚Ò‚ÔÖF‚å’ò"’¢V6S°¢F†—2ç&ö÷Bç÷6—F–öâç’Òã"²V6R¢ã3C°¢–b‡F†—2æFVEF–ÖW"âã3R’°¢6öç7B6–æ²Ò‡F†—2æFVEF–ÖW"Òã3R’òãcS°¢F†—2ç&ö÷Bç÷6—F–öâç’Òã3bÒ6–æ²¢ãS°¢F†—2ç&ö÷Bç66ÆRç6WE66Æ"‡F†—2ç66ÆR¢ƒÒ6–æ²¢ã#R’“°¢Ð¢–b‡F†—2æFVEF–ÖW"â"ã’°¢F†—2ç&VÖ÷fVBÒG'VS°¢Ð¢'&V³°¢Ð¢Ð ¢òòX{¾˜˜	þ[š ¢–b‡F†—2ç7FFRÓÒvFVBrbb„ÖF‚æ'2‡F†—2çfVÂç‚’âãÇÂÖF‚æ'2‡F†—2çfVÂç¢’âã’’°¢F†—2ç&ö÷Bç÷6—F–öâç‚³ÒF†—2çfVÂç‚¢GC°¢F†—2ç&ö÷Bç÷6—F–öâç¢³ÒF†—2çfVÂç¢¢GC°¢6öç7BF×ÒÖF‚æW‡‚ÓrãR¢GB“°¢F†—2çfVÂç‚£ÒF×°¢F†—2çfVÂç¢£ÒF×°¢ÒVÇ6R°¢F†—2çfVÂç6WBƒÂÂ“°¢Ð ¢–b‡F†—2ç7FFRÓÒvFVBr’°¢F†—2ç&ö÷Bç÷6—F–öâç’Òã#°¢òò™™X‹nYÊŽkÉNjÚnYË¢XhP¢6öç7B'"ÒÖF‚æ‡—÷B‡F†—2ç&ö÷Bç÷6—F–öâç‚ÂF†—2ç&ö÷Bç÷6—F–öâç¢“°¢6öç7BÖ…"ÒRãRÒ‡F†—2ç66ÆRÒ’¢ãc°¢–b‡"âÖ…"’°¢F†—2ç&ö÷Bç÷6—F–öâç‚£ÒÖ…"ò'#°¢F†—2ç&ö÷Bç÷6—F–öâç¢£ÒÖ…"ò'#°¢Ð¢Ð ¢òòŠª¾yK°¢6öç7BfÆ–æ6‚Òæ–ÔÖöFRÓÓÒw7FvvW"rò¢F†—2æfÆ–æ6ƒ°¢–b‡F†—2ç7FFRÓÓÒw7vâr’°¢æ–ÖFU&–r‡F†—2ç&–rÂ²ÖöFS¢v–FÆRrÂF–ÖS¢F†—2çF–ÖRÂ†6S¢F†—2çvÆµ†6RÂGBÂfÆ–æ6‚Ò“°¢ÒVÇ6R–b‡F†—2ç7FFRÓÓÒvFVBr’°¢òòX	.YËYîKˆÞXhÞi»NiKžZ{þh¢ÒVÇ6R–b†æ–ÔÖöFRÓÓÒvGF6²r’°¢æ–ÖFU&–r‡F†—2ç&–rÂ²ÖöFS¢vGF6²rÂGF6´¶–æC¢æ–Ô¶–æBÂ&öw&W73¢6Æ×†æ–Õ&öw&W72ÂÂ’ÂF–ÖS¢F†—2çF–ÖRÂGBÂfÆ–æ6‚ÂfÆ–æ6…6–FS¢F†—2æ†—E6–FRÒ“°¢ÒVÇ6R–b†æ–ÔÖöFRÓÓÒw7FvvW"r’°¢æ–ÖFU&–r‡F†—2ç&–rÂ²ÖöFS¢w7FvvW"rÂ&öw&W73¢æ–Õ&öw&W72ÂF—%6–FS¢F†—2æ†—E6–FRÂF–ÖS¢F†—2çF–ÖRÂGBÒ“°¢ÒVÇ6R°¢6öç7BÖ÷fVBÒF†—2ç&ö÷Bç÷6—F–öâæF—7Fæ6UFò‡F†—2æÆ7E÷2“°¢6öç7B7VVBÒGBâòÖ÷fVBòGB¢°¢–b‡F†—2ç7FFRÓÓÒv6†6Rrbb7VVBâãR’°¢F†—2çvÆµ†6R³ÒGB¢ƒRã"²7VVB¢ã’òÖF‚ç7'B‡F†—2ç66ÆR“°¢æ–ÖFU&–r‡F†—2ç&–rÂ²ÖöFS¢w'VârÂ†6S¢F†—2çvÆµ†6RÂF–ÖS¢F†—2çF–ÖRÂÖ÷fU7VVC¢7VVBÂGBÂfÆ–æ6‚ÂfÆ–æ6…6–FS¢F†—2æ†—E6–FRÒ“°¢ÒVÇ6R°¢æ–ÖFU&–r‡F†—2ç&–rÂ²ÖöFS¢v–FÆRrÂF–ÖS¢F†—2çF–ÖRÂ†6S¢F†—2çvÆµ†6RÂGBÂfÆ–æ6‚ÂfÆ–æ6…6–FS¢F†—2æ†—E6–FRÒ“°¢Ð¢Ð ¢òòŠiÚKØÞ{Úà¢–b‡F†—2æ†VÇF…7&—FR’°¢F†—2æ†VÇF…7&—FRç÷6—F–öâç6WB‡F†—2ç&ö÷Bç÷6—F–öâç‚Â"ãsR¢F†—2ç66ÆR²ã#‚ÂF†—2ç&ö÷Bç÷6—F–öâç¢“°¢Ð¢Ð ¢F—7÷6R‚’°¢F†—2ç&VÖ÷fVBÒG'VS°¢F†—2ç66VæRç&VÖ÷fR‡F†—2ç&ö÷B“°¢F†—2ç66VæRç&VÖ÷fR‡F†—2çFr“°¢F†—2åö6ÆV%FVÆVw&‚‚“°¢–b‡F†—2æ†VÇF…7&—FR’°¢F†—2ç66VæRç&VÖ÷fR‡F†—2æ†VÇF…7&—FR“°¢F†—2æ†VÇF…7&—FRæÖFW&–ÂæF—7÷6R‚“°¢–b‡F†—2æ&%FW‚’F†—2æ&%FW‚æF—7÷6R‚“°¢Ð¢F†—2ç&ö÷BçG&fW'6R‚†ö&¢’Óâ°¢–b†ö&¢æ—4ÖW6‚’°¢–b†ö&¢ævVöÖWG'’’ö&¢ævVöÖWG'’æF—7÷6R‚“°¢Ð¢Ò“°¢Ð§Ð
