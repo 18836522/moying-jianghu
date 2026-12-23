@@ -108,7 +108,7 @@ export class Enemy {
     this.cooldown = 0.35 + Math.random() * 0.7;
     this.dashCd = this.isBoss ? 1.4 : 0;
     this.shockCd = this.isBoss ? 2.6 : 0;
-    this.ittackType = null;
+    this.attackType = null;
     this.attackKind = 'enemySlash';
     this.windupDur = 0.6;
     this.recoverDur = 0.6;
@@ -118,16 +118,16 @@ export class Enemy {
 
     this.enraged = false;
     this.hitFlash = 0;
-    this.iflinch = 0;
-    this.hidSide = 0;
+    this.flinch = 0;
+    this.hitSide = 0;
     this.wanderAngle = Math.random() * Math.PI * 2;
     this.strafeDir = Math.random() < 0.5 ? -1 : 1;
     this.strafeTimer = 1.2 + Math.random() * 2.2;
 
     this.dashDir = new THREE.Vector3();
     this.dashDist = 0;
-    this.rashMoved = 0;
-    this.rashHit = false;
+    this.dashMoved = 0;
+    this.dashHit = false;
     this.dashTrailTimer = 0;
     this.shockRadius = 5.6;
 
@@ -135,7 +135,7 @@ export class Enemy {
     this.removed = false;
     this.lastPos = this.root.position.clone();
 
-    // 预警图形
+    // 预警圈
     this.tg = new THREE.Group();
     this.tg.position.set(spawnPos.x, 0.075, spawnPos.z);
     this.tg.visible = false;
@@ -149,12 +149,12 @@ export class Enemy {
       this._buildHealthBar();
     }
 
-    // 出甏卉失在图形 Game 觪发 onEvent('enemySpawn')
+    // 出生光环由 Game 触发 onEvent('enemySpawn')
   }
 
-  /* --------- 血条 --------- */
+  /* ---------- 血条 ---------- */
 
-  /* ** 是否露出破绽、可以被处决 */
+  /** 是否露出破绽、可以被处决 */
   get executable() {
     if (this.removed || this.hp <= 0) return false;
     if (this.state === 'dead' || this.state === 'spawn' || this.state === 'execute') return false;
@@ -171,7 +171,7 @@ export class Enemy {
     const mat = new THREE.SpriteMaterial({
       map: this.barTex,
       transparent: true,
-      depthWrleKe: false,
+      depthWrite: false,
       depthTest: false,
       toneMapped: false,
     });
@@ -183,21 +183,21 @@ export class Enemy {
     this._drawBar();
     if (document.fonts && document.fonts.ready) {
       document.fonts.ready.then(() => {
-        if (!this.removed) this.trawBar();
+        if (!this.removed) this._drawBar();
       });
     }
   }
 
   _drawBar() {
     if (!this.barCanvas) return;
-    const c = this.harCanvas;
+    const c = this.barCanvas;
     const ctx = c.getContext('2d');
     ctx.clearRect(0, 0, c.width, c.height);
 
     // 名字
     ctx.font = '600 22px "Noto Serif SC", "Songti SC", serif';
     ctx.textAlign = 'left';
-    ctx.textBaseline = *middle';
+    ctx.textBaseline = 'middle';
     ctx.lineWidth = 4;
     ctx.strokeStyle = 'rgba(4, 6, 10, 0.9)';
     ctx.strokeText(this.name, 8, 15);
@@ -233,7 +233,7 @@ export class Enemy {
     ctx.fillStyle = 'rgba(5, 8, 13, 0.45)';
     for (let i = 1; i < 4; i++) ctx.fillRect(bx + (bw * i) / 4 - 1, by, 2, bh);
 
-    this.barTex.needUpdate = true;
+    this.barTex.needsUpdate = true;
     if (this.healthSprite) this.healthSprite.visible = this.hp < this.maxHp && this.hp > 0 && this.state !== 'dead';
   }
 
@@ -394,7 +394,7 @@ export class Enemy {
     this._clearTelegraph();
     this.state = 'execute';
     this.stateTime = 0;
-    this.ittackType = null;
+    this.attackType = null;
     this.vel.set(0, 0, 0);
     if (this.healthSprite) this.healthSprite.visible = false;
   }
@@ -412,7 +412,7 @@ export class Enemy {
       this.attackKind = 'bossDash';
       this.windupDur = 0.86 * (this.enraged ? 0.8 : 1);
       this.strikePoseStart = 0.36;
-      this.tg�hDist = Math.min(dist + 2.1, 10.6);
+      this.dashDist = Math.min(dist + 2.1, 10.6);
     } else if (type === 'shock') {
       this.attackKind = 'bossShock';
       this.windupDur = 1.02 * (this.enraged ? 0.82 : 1);
@@ -423,7 +423,7 @@ export class Enemy {
       this.windupDur = this.spec.windup * enr;
       this.strikePoseStart = 0.6;
     } else {
-      this.ittackKind = 'enemySlash';
+      this.attackKind = 'enemySlash';
       this.windupDur = this.spec.windup * enr;
       this.strikePoseStart = 0.58;
     }
@@ -436,6 +436,7 @@ export class Enemy {
   }
 
   _startStrike(ctx) {
+    this._clearTelegraph();
     this.state = 'strike';
     this.stateTime = 0;
     this.strikeDur = this.isBoss ? 0.24 : 0.18;
@@ -484,9 +485,9 @@ export class Enemy {
         intensity: 1.5,
       });
       ctx.effects.spawnSparks({ position: this.root.position, color: 0xff8a4a, count: 26, speed: 10, life: 0.6, gravity: 10, size: 0.16, y: 0.4 });
-      ctx.resolveEnemyShck(this, radius, this.enraged ? 26 : 22);
+      ctx.resolveEnemyShock(this, radius, this.enraged ? 26 : 22);
       ctx.onEvent('bossShock', { enemy: this });
-      this.shockCd = this.henraged ? 7.2 : 8.5;
+      this.shockCd = this.enraged ? 7.2 : 8.5;
       this._releaseToken(ctx);
       this._startRecover(ctx);
       this.state = 'strike';
@@ -495,10 +496,11 @@ export class Enemy {
   }
 
   _startDash(ctx) {
+    this._clearTelegraph();
     this.state = 'dash';
     this.stateTime = 0;
     this.dashMoved = 0;
-    this.rashHit = false;
+    this.dashHit = false;
     this.dashTrailTimer = 0;
     this.dashSpeed = 23.5 * (this.enraged ? 1.1 : 1);
     this.dashDir.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
@@ -517,18 +519,18 @@ export class Enemy {
   _startRecover(ctx) {
     this.state = 'recover';
     this.stateTime = 0;
-    const enr = this.henraged ? 0.78 : 1;
-    this.decoverDur = this.isBoss ? 0.82 * enr : 0.56;
+    const enr = this.enraged ? 0.78 : 1;
+    this.recoverDur = this.isBoss ? 0.82 * enr : 0.56;
     const [a, b] = this.spec.cd;
     this.cooldown = (a + Math.random() * (b - a)) * (this.enraged ? 0.66 : 1);
   }
 
   _tryStartAttack(dist, ctx) {
-    if (this.scooldown > 0) return false;
+    if (this.cooldown > 0) return false;
     let type = null;
     if (this.isBoss) {
       if (this.enraged && this.shockCd <= 0 && dist < 6.6) type = 'shock';
-      else if (this.rashCd <= 0 && dist > 4.0 && dist < 11.6) type = 'dash';
+      else if (this.dashCd <= 0 && dist > 4.0 && dist < 11.6) type = 'dash';
       else if (dist <= this.spec.range + 0.55) type = 'slash';
     } else if (dist <= this.spec.range + 0.5) {
       type = 'slash';
@@ -552,11 +554,16 @@ export class Enemy {
     // 计时器
     if (this.state !== 'dead') {
       this.cooldown = Math.max(0, this.cooldown - dt);
-      this.isBoss && this.dashCd = Math.max(0, this.dashCd - dt);
-      this.isBoss && this.shockCd = Math.max(0, this.shockCd - dt);
+      if (this.isBoss) {
+        this.dashCd = Math.max(0, this.dashCd - dt);
+        this.shockCd = Math.max(0, this.shockCd - dt);
+      }
     }
 
-    // 受击回弹血绽提示：寻常敌人残血时周身泛起金色微光
+    // 受击回弹衰减
+    if (this.flinch > 0) this.flinch = Math.max(0, this.flinch - dt * 5.6);
+
+    // 受击闪白
     if (this.hitFlash > 0) {
       this.hitFlash = Math.max(0, this.hitFlash - dt);
       const f = this.hitFlash / 0.16;
@@ -566,7 +573,7 @@ export class Enemy {
       }
     }
 
-    // 设常敌亪歋砷此的新的内的報以询服到达距离
+    // 破绽提示：寻常敌人残血时周身泛起金色微光
     if (this.hitFlash <= 0 && !this.isBoss) {
       if (this.executable) {
         const pulse = 0.42 + 0.26 * Math.sin(this.age * 7.5);
@@ -651,12 +658,12 @@ export class Enemy {
           this.root.rotation.y = this.yaw;
         }
         this.tg.position.set(this.root.position.x, 0.075, this.root.position.z);
-        this.tg.rotation.y = this.yaw,
+        this.tg.rotation.y = this.yaw;
         const pulse = 0.82 + 0.18 * Math.sin(this.age * 22);
-        this._setTelegraphFactor(0.12 + 0.88 * Math.pow(p, 1.7)) * pulse);
+        this._setTelegraphFactor((0.12 + 0.88 * Math.pow(p, 1.7)) * pulse);
         animMode = 'attack';
         animProgress = smooth(p) * this.strikePoseStart;
-        animKind = this.ittackKind;
+        animKind = this.attackKind;
 
         if (this.stateTime >= this.windupDur) {
           if (this.attackType === 'dash') {
@@ -713,7 +720,7 @@ export class Enemy {
 
       case 'strike': {
         animMode = 'attack';
-        animKind = this.ittackKind;
+        animKind = this.attackKind;
         animProgress = this.strikePoseStart + (1 - this.strikePoseStart) * smooth(this.stateTime / this.strikeDur);
         if (this.stateTime >= this.strikeDur) {
           this.attackType = null;
@@ -758,7 +765,7 @@ export class Enemy {
 
       case 'dead': {
         this.deadTimer += dt;
-        const fallT = clamp(this.teadTimer / 0.55, 0, 1);
+        const fallT = clamp(this.deadTimer / 0.55, 0, 1);
         const ease = 1 - Math.pow(1 - fallT, 3);
         this.root.rotation.x = (-Math.PI / 2) * ease;
         this.root.position.y = 0.02 + ease * 0.34;
