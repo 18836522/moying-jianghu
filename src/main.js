@@ -61,7 +61,7 @@ const isTouch = (isCoarse || (('ontouchstart' in window) && navigator.maxTouchPo
 if (isTouch) {
   document.body.classList.add('is-touch');
   const tip = document.getElementById('title-device-tip');
-  if (tip) tip.textContent = '左侧摇杆移动 · 右侧按键出招 · 滑动画面环视';
+  if (tip) tip.textContent = '左侧摇杆移动转向 · 滑动画面转镜头 · 锁定键自动索敌';
 }
 
 const input = {
@@ -120,6 +120,13 @@ function clamp(v, a, b) {
   return Math.max(a, Math.min(b, v));
 }
 
+function angleDelta(a, b) {
+  let d = a - b;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
 function titleCamera(dt) {
   titleTime += dt;
   const t = titleTime;
@@ -158,14 +165,21 @@ function snapFollowCamera() {
 function followCamera(dt, snap = false) {
   const p = game.player;
 
-  // 键盘转动镜头
-  if (!isTouch && game.state === 'playing' && !paused) {
-    if (keys.has('KeyQ')) input.camYaw = clamp(input.camYaw + dt * 1.75, -1.25, 1.25);
-    if (keys.has('KeyE')) input.camYaw = clamp(input.camYaw - dt * 1.75, -1.25, 1.25);
+  // 键盘转动镜头（自由环绕；锁定索敌时镜头自动跟背）
+  if (!isTouch && game.state === 'playing' && !paused && !game.lockOn) {
+    if (keys.has('KeyQ')) input.camYaw += dt * 2.5;
+    if (keys.has('KeyE')) input.camYaw -= dt * 2.5;
+  }
+
+  // 自动索敌：镜头转到角色背后，从上往下约 45° 看向前方
+  if (game.lockOn && game.state === 'playing' && !paused) {
+    const behind = p.yaw + Math.PI;
+    input.camYaw += angleDelta(behind, input.camYaw) * (1 - Math.exp(-5.5 * dt));
+    input.camPitch += (Math.PI / 4 - input.camPitch) * (1 - Math.exp(-4.2 * dt));
   }
 
   _target.set(p.pos.x, p.pos.y + 1.55, p.pos.z);
-  const dist = 8.4;
+  const dist = game.lockOn ? 8.8 : 8.4;
   const hd = Math.cos(input.camPitch) * dist;
   _desired.set(
     _target.x + Math.sin(input.camYaw) * hd,
@@ -173,8 +187,8 @@ function followCamera(dt, snap = false) {
     _target.z + Math.cos(input.camYaw) * hd
   );
 
-  const kPos = 1 - Math.exp(-7.5 * dt);
-  const kLook = 1 - Math.exp(-10 * dt);
+  const kPos = 1 - Math.exp(-14 * dt);
+  const kLook = 1 - Math.exp(-20 * dt);
   if (snap) {
     camera.position.copy(_desired);
     followLook.copy(_target);
@@ -215,6 +229,11 @@ function handleEvent(type, payload) {
     case 'runStart': {
       endShown = false;
       paused = false;
+      ui.setLock(false);
+      break;
+    }
+    case 'lockChange': {
+      ui.setLock(payload.on);
       break;
     }
     case 'waveIntro': {
@@ -223,7 +242,7 @@ function handleEvent(type, payload) {
         title: payload.title,
         sub: payload.sub,
         tone: payload.index === 2 ? 'danger' : '',
-        duration: 2.55,
+        duration: 0.85,
       });
       break;
     }
@@ -532,6 +551,8 @@ window.addEventListener('keydown', (e) => {
     input.exec = true;
   } else if (code === 'Space') {
     input.dodge = true;
+  } else if (code === 'KeyR') {
+    toggleLock();
   }
 });
 
@@ -558,8 +579,10 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('mousemove', (e) => {
   if (document.pointerLockElement !== canvas) return;
   if (!canControl()) return;
-  input.camYaw = clamp(input.camYaw - e.movementX * 0.0024, -1.25, 1.25);
-  input.camPitch = clamp(input.camPitch + e.movementY * 0.0019, 0.1, 0.86);
+  // 锁定索敌时镜头自动跟随，不再手动转镜头
+  if (game.lockOn) return;
+  input.camYaw -= e.movementX * 0.004;
+  input.camPitch = clamp(input.camPitch + e.movementY * 0.0032, 0.1, 1.02);
 });
 
 /* =========================================================
@@ -615,6 +638,13 @@ if (joystick) {
   joystick.addEventListener('pointercancel', endJoy);
 }
 
+function toggleLock() {
+  if (!canControl()) return;
+  audio.resume();
+  audio.uiClick();
+  game.setLockOn(!game.lockOn);
+}
+
 document.querySelectorAll('[data-touch]').forEach((btn) => {
   btn.addEventListener('pointerdown', (e) => {
     e.preventDefault();
@@ -625,6 +655,7 @@ document.querySelectorAll('[data-touch]').forEach((btn) => {
     else if (act === 'heavy') input.heavy = true;
     else if (act === 'dodge') input.dodge = true;
     else if (act === 'exec') input.exec = true;
+    else if (act === 'lock') toggleLock();
   });
   btn.addEventListener('contextmenu', (e) => e.preventDefault());
 });
@@ -642,8 +673,10 @@ canvas.addEventListener('pointermove', (e) => {
   const dy = e.clientY - touch.lookY;
   touch.lookX = e.clientX;
   touch.lookY = e.clientY;
-  input.camYaw = clamp(input.camYaw - dx * 0.005, -1.25, 1.25);
-  input.camPitch = clamp(input.camPitch + dy * 0.0035, 0.1, 0.86);
+  // 锁定索敌时镜头自动跟随；关闭后滑动屏幕自由环绕角色
+  if (game.lockOn) return;
+  input.camYaw -= dx * 0.01;
+  input.camPitch = clamp(input.camPitch + dy * 0.007, 0.1, 1.02);
 });
 const endLook = (e) => {
   if (e.pointerId === touch.lookId) touch.lookId = null;
@@ -698,6 +731,8 @@ document.getElementById('end-quit-btn').addEventListener('click', () => {
   audio.uiClick();
   goTitle();
 });
+
+document.getElementById('lock-btn').addEventListener('click', toggleLock);
 
 document.getElementById('mute-btn').addEventListener('click', () => {
   audio.init();
@@ -806,6 +841,7 @@ window.__wuxia = {
   goTitle,
   restartRun,
   snapFollowCamera,
+  followCamera,
   get paused() {
     return paused;
   },
