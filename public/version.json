@@ -1,0 +1,11 @@
+{
+  "versionCode": 7,
+  "versionName": "1.2.3",
+  "apkUrl": "https://tk24vf.gicp.fun/moying-jianghu.apk",
+  "releasedAt": "2026-12-23",
+  "notes": [
+    "主角换成写实武侠模型：布衣、护甲、深蓝披风，骨骼动作与原有连招一致",
+    "披风颜色压暗，更融入夜景；新增反馈可继续调整",
+    "保留自动索敌、摇杆朝向与镜头环绕等全部操控"
+  ]
+}
