@@ -673,7 +673,7 @@ canvas.addEventListener('pointermove', (e) => {
   const dy = e.clientY - touch.lookY;
   touch.lookX = e.clientX;
   touch.lookY = e.clientY;
-  // 锁定索敌时镜头自动跟随；关闭后滑动屏幕自由环绕角色
+  // 锁定索敌时镜头自动跟背；关闭后滑动屏幕自由环绕角色
   if (game.lockOn) return;
   input.camYaw -= dx * 0.01;
   input.camPitch = clamp(input.camPitch + dy * 0.007, 0.1, 1.02);
