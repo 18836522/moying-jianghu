@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 
 /* =========================================================
    剑气弧光 / 冲击环 / 火花 / 残影
@@ -271,7 +272,8 @@ export class Effects {
    * 瞬步 / 冲刺残影
    */
   spawnGhost(root, { color = 0x7fe8ff, life = 0.28, opacity = 0.3, delay = 0 } = {}) {
-    const clone = root.clone(true);
+    // 蒙皮模型需要克隆骨架才能真正定格当前姿态
+    const clone = cloneSkinned(root);
     const material = new THREE.MeshBasicMaterial({
       color: _tmpColor.set(color).multiplyScalar(1.15).clone(),
       transparent: true,
