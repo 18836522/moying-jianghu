@@ -232,6 +232,11 @@ export class Game {
     this._tmpVec2 = new THREE.Vector3();
     this._moveDir = new THREE.Vector3();
 
+    // 自动索敌
+    this.lockOn = false;
+    this.lockTarget = null;
+    this._buildLockMarker();
+
     this._resetForTitle();
   }
 
@@ -247,6 +252,7 @@ export class Game {
     const p = this.player;
     p.pos.set(0, 0.02, 2.3);
     p.yaw = Math.PI;
+    p.hitSide = 0;
     p.vel.set(0, 0, 0);
     p.knock.set(0, 0, 0);
     p.hp = 100;
@@ -309,8 +315,93 @@ export class Game {
     this.projectiles.length = 0;
   }
 
+  /* =========================================================
+     自动索敌（锁定）
+     ========================================================= */
+
+  _buildLockMarker() {
+    const group = new THREE.Group();
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xffc46a,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+    const outer = new THREE.RingGeometry(0.82, 0.96, 44, 1, 0, Math.PI * 1.62);
+    outer.rotateX(-Math.PI / 2);
+    const inner = new THREE.RingGeometry(0.62, 0.68, 28, 1, 0, Math.PI * 1.2);
+    inner.rotateX(-Math.PI / 2);
+    const m1 = new THREE.Mesh(outer, mat);
+    const m2 = new THREE.Mesh(inner, mat);
+    m2.rotation.y = Math.PI;
+    m1.renderOrder = 6;
+    m2.renderOrder = 6;
+    group.add(m1, m2);
+    group.visible = false;
+    this.scene.add(group);
+    this.lockMarker = group;
+  }
+
+  _isLockValid(e) {
+    return !!e && !e.removed && e.hp > 0 && e.state !== 'dead' && e.state !== 'execute' && e.state !== 'spawn';
+  }
+
+  _acquireLockTarget() {
+    const p = this.player;
+    let best = null;
+    let bestScore = Infinity;
+    for (const e of this.enemies) {
+      if (!this._isLockValid(e)) continue;
+      const dx = e.root.position.x - p.pos.x;
+      const dz = e.root.position.z - p.pos.z;
+      const d = Math.hypot(dx, dz);
+      let ang = Math.atan2(dx, dz) - p.yaw;
+      while (ang > Math.PI) ang -= Math.PI * 2;
+      while (ang < -Math.PI) ang += Math.PI * 2;
+      const score = d + Math.abs(ang) * 1.4;
+      if (score < bestScore) {
+        bestScore = score;
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  setLockOn(on) {
+    this.lockOn = !!on;
+    this.lockTarget = this.lockOn ? this._acquireLockTarget() : null;
+    if (this.lockMarker && !this.lockOn) this.lockMarker.visible = false;
+    this.emit('lockChange', { on: this.lockOn, hasTarget: !!this.lockTarget });
+  }
+
+  _updateLock(dt) {
+    if (this.lockOn && !this._isLockValid(this.lockTarget)) {
+      this.lockTarget = this._acquireLockTarget();
+    }
+    if (!this.lockOn) this.lockTarget = null;
+    const e = this.lockOn ? this.lockTarget : null;
+    if (this.lockMarker) {
+      if (e && this.state === 'playing') {
+        const pos = e.root.position;
+        this.lockMarker.visible = true;
+        this.lockMarker.position.set(pos.x, 0.09, pos.z);
+        const s = e.radius * 1.45 * (1 + Math.sin(this.time * 5.5) * 0.05);
+        this.lockMarker.scale.set(s, 1, s);
+        this.lockMarker.rotation.y += dt * 1.3;
+      } else {
+        this.lockMarker.visible = false;
+      }
+    }
+  }
+
   _resetForTitle() {
     this._clearWorldEntities();
+    this.lockOn = false;
+    this.lockTarget = null;
+    if (this.lockMarker) this.lockMarker.visible = false;
     this.state = 'title';
     this.score = 0;
     this.kills = 0;
@@ -351,6 +442,9 @@ export class Game {
     this.pendingDefeat = false;
     this.deathTimer = 0;
     this.boss = null;
+    this.lockOn = false;
+    this.lockTarget = null;
+    if (this.lockMarker) this.lockMarker.visible = false;
     this.emit('runStart');
     this._beginWaveIntro(0);
   }
@@ -387,6 +481,8 @@ export class Game {
       boss: boss ? { hp: Math.max(0, boss.hp), maxHp: boss.maxHp, enraged: boss.enraged } : null,
       bossActive: !!boss,
       execReady: this.state === 'playing' && p.state !== 'exec' && p.state !== 'dodge' && p.state !== 'dead' && !!this._findExecTarget(),
+      lock: this.lockOn,
+      lockName: this.lockTarget && !this.lockTarget.removed ? this.lockTarget.name : '',
     };
   }
 
@@ -547,8 +643,9 @@ export class Game {
       // 胜利/失败后仍让主角待机或保持倒地
       if (this.player.state !== 'dead') {
         this.player.time += dt;
-        animateRig(this.player.rig, { mode: 'idle', time: this.player.time, phase: 0 });
+        animateRig(this.player.rig, { mode: 'idle', time: this.player.time, phase: 0, dt });
       }
+      if (this.lockMarker) this.lockMarker.visible = false;
       this.shake *= Math.exp(-8 * dt);
       return;
     }
@@ -573,6 +670,7 @@ export class Game {
 
     this.time += sdt;
 
+    this._updateLock(sdt);
     this._updatePlayer(sdt);
     this._updateProjectiles(sdt);
     this._updateEnemies(sdt);
@@ -693,7 +791,10 @@ export class Game {
     // ---- 输入方向 ----
     const moveDir = this._inputDirection();
     const hasInput = moveDir.lengthSq() > 0.01;
-    const baseYaw = hasInput ? Math.atan2(moveDir.x, moveDir.z) : p.yaw;
+    // 自动索敌开启时，角色朝向始终指向被锁定的敌人
+    const lock = this.lockOn && this._isLockValid(this.lockTarget) ? this.lockTarget : null;
+    const lockYaw = lock ? Math.atan2(lock.root.position.x - p.pos.x, lock.root.position.z - p.pos.z) : 0;
+    const baseYaw = lock ? lockYaw : hasInput ? Math.atan2(moveDir.x, moveDir.z) : p.yaw;
 
     if (inp.attack) {
       p.attackBuffer = 0.34;
@@ -864,10 +965,11 @@ export class Game {
         p.currentSpeed = Math.hypot(p.vel.x, p.vel.z);
 
         if (hasInput) {
-          p.yaw = turnToward(p.yaw, Math.atan2(moveDir.x, moveDir.z), dt * 12);
+          p.yaw = turnToward(p.yaw, lock ? lockYaw : Math.atan2(moveDir.x, moveDir.z), dt * (lock ? 18 : 12));
           p.state = 'run';
           p.runPhase += dt * (4.2 + p.currentSpeed * 0.98);
         } else {
+          if (lock) p.yaw = turnToward(p.yaw, lockYaw, dt * 10);
           p.state = 'idle';
         }
         p.aimDir.set(Math.sin(p.yaw), 0, Math.cos(p.yaw));
@@ -909,16 +1011,20 @@ export class Game {
         attackKind: 'execFinisher',
         progress: Math.min(1, p.stateTime / EXEC_DUR),
         time: p.time,
+        dt,
       });
     } else if (p.state === 'dodge') {
       const rightX = Math.cos(p.yaw);
       const rightZ = -Math.sin(p.yaw);
       const side = p.dodgeDir.x * rightX + p.dodgeDir.z * rightZ;
+      const forward = p.dodgeDir.x * Math.sin(p.yaw) + p.dodgeDir.z * Math.cos(p.yaw);
       animateRig(rig, {
         mode: 'dodge',
         progress: Math.min(1, p.stateTime / 0.34),
         dirSide: side,
+        dirForward: forward,
         time: p.time,
+        dt,
       });
     } else if (p.state === 'attack' && p.attack) {
       animateRig(rig, {
@@ -926,6 +1032,7 @@ export class Game {
         attackKind: p.attack.kind,
         progress: Math.min(1, p.stateTime / p.attack.dur),
         time: p.time,
+        dt,
       });
     } else if (p.state === 'heavy') {
       animateRig(rig, {
@@ -933,18 +1040,20 @@ export class Game {
         attackKind: 'heavy',
         progress: Math.min(1, p.stateTime / 0.58),
         time: p.time,
+        dt,
       });
     } else if (p.hitTimer > 0) {
-      animateRig(rig, { mode: 'stagger', progress: 1 - p.hitTimer / 0.28, time: p.time });
+      animateRig(rig, { mode: 'stagger', progress: 1 - p.hitTimer / 0.28, dirSide: p.hitSide, time: p.time, dt });
     } else if (p.state === 'run' && p.currentSpeed > 0.6) {
       animateRig(rig, {
         mode: 'run',
         phase: p.runPhase,
         time: p.time,
         moveSpeed: p.currentSpeed,
+        dt,
       });
     } else {
-      animateRig(rig, { mode: 'idle', time: p.time, phase: 0 });
+      animateRig(rig, { mode: 'idle', time: p.time, phase: 0, dt });
     }
   }
 
@@ -979,7 +1088,9 @@ export class Game {
     const p = this.player;
     const idx = p.nextCombo % HERO_ATTACKS.length;
     const atk = HERO_ATTACKS[idx];
-    const aimYaw = this._findAimYaw(baseYaw, hasInput);
+    // 未锁定：出招方向就是人物（摇杆）朝向；锁定：指向锁定目标
+    const lock = this.lockOn && this._isLockValid(this.lockTarget) ? this.lockTarget : null;
+    const aimYaw = lock ? Math.atan2(lock.root.position.x - p.pos.x, lock.root.position.z - p.pos.z) : baseYaw;
     p.attackIndex = idx;
     p.attack = atk;
     p.state = 'attack';
@@ -994,7 +1105,8 @@ export class Game {
 
   _startHeavy(baseYaw, hasInput) {
     const p = this.player;
-    const aimYaw = this._findAimYaw(baseYaw, hasInput, 12.5, 0.85, 1.15);
+    const lock = this.lockOn && this._isLockValid(this.lockTarget) ? this.lockTarget : null;
+    const aimYaw = lock ? Math.atan2(lock.root.position.x - p.pos.x, lock.root.position.z - p.pos.z) : baseYaw;
     p.state = 'heavy';
     p.stateTime = 0;
     p.heavySpawned = false;
@@ -1580,6 +1692,8 @@ export class Game {
     const d = Math.hypot(dx, dz) || 1;
     dx /= d;
     dz /= d;
+    // 受击方向换算到角色本地，用于侧身踉跄动画
+    p.hitSide = dx * Math.cos(p.yaw) - dz * Math.sin(p.yaw);
     p.knock.x += dx * (opts.knock || 5.5);
     p.knock.z += dz * (opts.knock || 5.5);
 

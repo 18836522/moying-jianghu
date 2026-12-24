@@ -349,6 +349,7 @@ kbd {
   font-weight: 700;
   font-size: 17px;
   letter-spacing: 0.22em;
+  text-decoration: none;
   transition: transform 0.22s ease, box-shadow 0.22s ease, background 0.22s ease, color 0.22s ease, border-color 0.22s ease;
   overflow: hidden;
 }
@@ -624,6 +625,8 @@ kbd {
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: 12px;
+  overflow-y: auto;
   background:
     radial-gradient(ellipse at 50% 45%, rgba(12, 18, 28, 0.78), rgba(3, 5, 9, 0.93) 78%);
   backdrop-filter: blur(7px);
@@ -632,6 +635,7 @@ kbd {
 }
 .overlay-panel {
   position: relative;
+  margin: auto;
   width: min(760px, 92vw);
   padding: clamp(28px, 5vw, 60px) clamp(24px, 5vw, 64px);
   text-align: center;
@@ -895,6 +899,7 @@ kbd {
   align-items: center;
   gap: 12px;
   padding: 7px 22px;
+  transition: opacity 0.35s ease;
   background: linear-gradient(90deg, transparent, rgba(6, 10, 16, 0.74) 18%, rgba(6, 10, 16, 0.74) 82%, transparent);
   color: #f1e7d5;
   font-family: var(--font-serif);
@@ -902,6 +907,9 @@ kbd {
   font-weight: 600;
   letter-spacing: 0.2em;
   text-shadow: 0 2px 8px rgba(0, 0, 0, 0.9);
+}
+.wave-pill.is-fading {
+  opacity: 0;
 }
 .wave-pill i {
   width: 4px;
@@ -1032,6 +1040,13 @@ kbd {
 .icon-btn.muted {
   color: rgba(231, 222, 208, 0.35);
   text-decoration: line-through;
+}
+.icon-btn.active {
+  color: #20140a;
+  border-color: rgba(255, 214, 140, 0.95);
+  background: radial-gradient(circle at 35% 30%, #ffd98a, #b97a2a 85%);
+  box-shadow: 0 0 14px rgba(255, 196, 104, 0.55);
+  text-decoration: none;
 }
 .stat {
   display: flex;
@@ -1441,6 +1456,19 @@ kbd {
   height: 70px;
   font-size: 25px;
 }
+.touch-lock {
+  width: 62px;
+  height: 62px;
+  font-size: 19px;
+  border-color: rgba(255, 205, 130, 0.62);
+  color: #ffe3b0;
+}
+.touch-lock.is-active {
+  color: #20140a;
+  border-color: rgba(255, 224, 160, 0.95);
+  background: radial-gradient(circle at 35% 28%, #ffd98a, #b97a2a 82%);
+  box-shadow: 0 0 16px rgba(255, 196, 104, 0.55);
+}
 .touch-exec {
   width: 66px;
   height: 66px;
@@ -1731,6 +1759,51 @@ kbd {
   }
   .title-desc br {
     display: none;
+  }
+  .screen.overlay {
+    padding: 8px 12px;
+  }
+  .overlay-panel {
+    padding: 14px 20px;
+  }
+  .overlay-title,
+  .end-panel .overlay-title {
+    margin-top: 4px;
+    font-size: clamp(34px, 11vh, 52px);
+  }
+  .overlay-sub {
+    margin-top: 4px;
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .end-seal {
+    width: 32px;
+    height: 32px;
+    margin-top: 6px;
+    font-size: 22px;
+  }
+  .end-stats {
+    grid-template-columns: repeat(4, 1fr);
+    margin-top: 10px;
+  }
+  .end-stats > div {
+    gap: 4px;
+    padding: 7px 6px;
+  }
+  .end-stats span {
+    font-size: 10px;
+  }
+  .end-stats b {
+    font-size: 17px;
+  }
+  .overlay-actions {
+    margin-top: 12px;
+    gap: 10px;
+  }
+  .overlay-actions .btn {
+    height: 42px;
+    padding: 0 22px;
+    font-size: 14px;
   }
 }
 

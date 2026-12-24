@@ -1148,8 +1148,8 @@ const ATTACK_POSES = {
     { t: 0.11, ease: 'out4', twist: -0.62, lean: 0.16, z: 0.1, roll: -0.04, aRx: -1.4, aRy: 0.38, aRz: -0.78, eR: -0.1, aLx: 0.34, aLz: 0.28, eL: -0.3, headY: 0.34, legL: 0.3, legR: -0.28 },
     { t: 0.17, ease: 'smooth', twist: -0.74, lean: 0.14, z: 0.1, roll: -0.05, aRx: -1.12, aRy: 0.56, aRz: -1.02, eR: -0.06, aLx: 0.42, aLz: 0.36, eL: -0.36, headY: 0.42, legL: 0.26, legR: -0.24 },
     { t: 0.21, ease: 'out', twist: 0.5, lean: 0.12, y: 0.02, aRx: -1.25, aRy: -0.36, aRz: 0.86, eR: -0.9, aLx: -0.3, aLz: -0.38, eL: -0.72, headY: -0.3, legL: -0.22, legR: 0.28 },
-    { t: 0.25, ease: 'out4', twist: 0.72, lean: 0.15, z: 0.1, roll: 0.03, aRx: -1.35, aRy: -0.4, aRz: 0.92, eR: -0.08, aLx: -0.34, aLz: -0.4, eL: -0.7, headY: -0.3, legL: -0.26, legR: 0.32 },
-    { t: 0.31, ease: 'smooth', twist: 0.84, lean: 0.13, roll: 0.05, aRx: -1.06, aRy: -0.6, aRz: 1.12, eR: -0.06, aLx: -0.42, aLz: -0.42, eL: -0.76, headY: -0.38, legL: -0.3, legR: 0.36 },
+    { t: 0.25, ease: 'out4', twist: 0.72, lean: 0.15, z: 0.1, roll: 0.04, aRx: -1.35, aRy: -0.42, aRz: 0.92, eR: -0.1, aLx: -0.34, aLz: -0.4, eL: -0.75, headY: -0.34, legL: -0.26, legR: 0.32 },
+    { t: 0.31, ease: 'smooth', twist: 0.84, lean: 0.13, roll: 0.05, aRx: -1.06, aRy: -0.6, aRz: 1.12, eR: -0.06, aLx: -0.42, aLz: -0.46, eL: -0.8, headY: -0.42, legL: -0.3, legR: 0.36 },
     { t: 0.35, ease: 'out', twist: -0.45, lean: 0.14, y: 0.01, aRx: -1.22, aRy: 0.32, aRz: -0.72, eR: -0.92, aLx: 0.28, aLz: 0.26, eL: -0.45, headY: 0.3, legL: 0.28, legR: -0.3 },
     { t: 0.385, ease: 'out4', twist: -0.58, lean: 0.2, z: 0.1, roll: -0.03, aRx: -1.5, aRy: 0.3, aRz: -0.6, eR: -0.08, aLx: 0.3, aLz: 0.3, eL: -0.35, headY: 0.28, legL: 0.36, legR: -0.3 },
     { t: 0.44, ease: 'smooth', twist: -0.68, lean: 0.19, z: 0.1, roll: -0.04, aRx: -1.2, aRy: 0.46, aRz: -0.88, eR: -0.06, aLx: 0.4, aLz: 0.36, eL: -0.42, headY: 0.36, legL: 0.32, legR: -0.26 },
@@ -1241,7 +1241,6 @@ function applyAttackPose(rig, kind, u, o) {
     const tx = baseRib + Math.sin(t * 9 + r * 1.3) * 0.15;
     const tz = side * (0.08 + Math.abs(tv) * 0.08) + tv * 0.035 + Math.sin(t * 7 + r) * 0.06;
     cloth.ribX[r] = cloth.ribX[r] == null ? tx : cloth.ribX[r] + (tx - cloth.ribX[r]) * k;
-
     cloth.ribZ[r] = cloth.ribZ[r] == null ? tz : cloth.ribZ[r] + (tz - cloth.ribZ[r]) * k;
     rig.ribbons[r].rotation.x = cloth.ribX[r];
     rig.ribbons[r].rotation.z = cloth.ribZ[r];
