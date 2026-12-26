@@ -662,9 +662,9 @@ function buildBaseRig(mats, cfg = {}) {
 }
 
 /* =========================================================
-   主角 · 写实剑客（public/models/hero.glb，带骨骼蒙皮）
-   模型由 Meshy「剑侠」减面 + 按现有骨架分段蒙皮得到，
-   骨骼名与程序化骨架一一对应，animateRig 直接驱动。
+   主角 · 模型加载（public/models/hero.glb）
+   当前是 VRoid 动漫角色（VRM 人形骨架 J_Bip_*，面向 -Z，T-pose）；
+   也兼容旧的 9 关节写实剑客模型。骨骼不满足时保留程序化主角。
    ========================================================= */
 
 const HERO_JOINT_NAMES = ['model', 'legL', 'legR', 'upper', 'head', 'armL', 'elbowL', 'armR', 'elbowR'];
@@ -676,7 +676,7 @@ function loadHeroModel() {
     heroModelPromise = new Promise((resolve, reject) => {
       new GLTFLoader().load(`${base}models/hero.glb`, resolve, undefined, reject);
     }).catch((err) => {
-      console.warn('[hero] 写实模型加载失败，继续使用程序化模型', err);
+      console.warn('[hero] 主角模型加载失败，继续使用程序化模型', err);
       return null;
     });
   }
@@ -727,6 +727,211 @@ function applyRealHeroModel(rig, gltf) {
     rig.weapon = sword;
     rig.sword = sword;
   }
+}
+
+/* =========================================================
+   动漫主角（VRM 人形骨架）动作重定向
+   模型 T-pose、面向 -Z；游戏动作仍是原 9 个虚拟关节的绝对角度。
+   每次动画后把虚拟关节旋转换算成 VRM 骨骼在角色空间的世界旋转，
+   再写回骨骼本地四元数，武器改挂在 VRM 手骨上。
+   ========================================================= */
+
+const VRM_SCALE = 1.35;
+// 游戏 armR/legR 在 +X 侧；模型面向 -Z，翻转后面向 +Z，其左臂/左腿在 +X 侧
+const VRM_BONES = {
+  hips: 'J_Bip_C_Hips',
+  spine: 'J_Bip_C_Spine',
+  head: 'J_Bip_C_Head',
+  armR: 'J_Bip_L_UpperArm',
+  elbowR: 'J_Bip_L_LowerArm',
+  handR: 'J_Bip_L_Hand',
+  armL: 'J_Bip_R_UpperArm',
+  elbowL: 'J_Bip_R_LowerArm',
+  legR: 'J_Bip_L_UpperLeg',
+  legL: 'J_Bip_R_UpperLeg',
+};
+const F = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI, 0));
+// 把 T-pose 的 ±X 手臂转到游戏约定的自然下垂 -Y
+const ARM_DOWN_R = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -Math.PI / 2));
+const ARM_DOWN_L = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, Math.PI / 2));
+
+function makeVirtualJoints() {
+  const model = new THREE.Object3D();
+  model.name = 'heroJointRoot';
+  const upper = new THREE.Object3D();
+  upper.name = 'heroJointUpper';
+  const head = new THREE.Object3D();
+  head.name = 'heroJointHead';
+  const armL = new THREE.Object3D();
+  armL.name = 'heroJointArmL';
+  const elbowL = new THREE.Object3D();
+  elbowL.name = 'heroJointElbowL';
+  const armR = new THREE.Object3D();
+  armR.name = 'heroJointArmR';
+  const elbowR = new THREE.Object3D();
+  elbowR.name = 'heroJointElbowR';
+  const legL = new THREE.Object3D();
+  legL.name = 'heroJointLegL';
+  const legR = new THREE.Object3D();
+  legR.name = 'heroJointLegR';
+  return { model, upper, head, armL, elbowL, armR, elbowR, legL, legR };
+}
+
+function applyAnimeHeroModel(rig, gltf) {
+  const scene = gltf.scene;
+  const byName = {};
+  scene.traverse((o) => {
+    if (o.isBone) byName[o.name] = o;
+    if (o.isSkinnedMesh || o.isMesh) {
+      o.castShadow = true;
+      o.receiveShadow = true;
+      o.frustumCulled = false;
+      if (o.material) {
+        o.material.side = THREE.FrontSide;
+        o.material.needsUpdate = true;
+      }
+    }
+  });
+  const bones = {};
+  for (const key of Object.keys(VRM_BONES)) {
+    const b = byName[VRM_BONES[key]];
+    if (!b) return false;
+    bones[key] = b;
+  }
+
+  // 记录骨骼的静止姿态（T-pose）
+  const restLocal = new Map();
+  const restWorld = new Map();
+  const restChar = new Map();
+  const bonesSet = new Set();
+  scene.updateMatrixWorld(true);
+  const _w = new THREE.Quaternion();
+  const walk = (o, parentWorld) => {
+    const local = o.quaternion.clone();
+    _w.copy(parentWorld).multiply(local);
+    const ws = _w.clone();
+    if (o.isBone) {
+      restLocal.set(o, local);
+      restWorld.set(o, ws);
+      restChar.set(o, F.clone().multiply(ws));
+      bonesSet.add(o);
+    }
+    for (const c of o.children) walk(c, ws);
+  };
+  walk(scene, new THREE.Quaternion());
+
+  const wrapper = new THREE.Group();
+  wrapper.name = 'animeHero';
+  wrapper.rotation.y = Math.PI;
+  wrapper.scale.setScalar(VRM_SCALE);
+  wrapper.add(scene);
+
+  rig.root.remove(rig.model);
+  rig.root.add(wrapper);
+
+  // 武器挂到 VRM 握剑手（翻转后在 +X 侧）：该侧手骨在模型空间沿 -X 伸出，
+  // 握柄贴掌心（-X 偏移），刀身转到手骨 -X 方向，静止时与旧骨架一样朝下
+  const sword = rig.weapon;
+  if (sword) {
+    rig.elbowR.remove(sword);
+    bones.handR.add(sword);
+    sword.position.set(-0.035, 0, 0.005);
+    sword.rotation.set(0, 0, -Math.PI / 2);
+    rig.weapon = sword;
+    rig.sword = sword;
+  }
+
+  Object.assign(rig, makeVirtualJoints());
+  rig.handR = null;
+  rig.ribbons = [];
+  rig.frontTail = null;
+  rig.skirt = null;
+  rig.extra = {
+    realModel: true,
+    animeModel: true,
+    vrm: {
+      wrapper,
+      bones,
+      restLocal,
+      restWorld,
+      restChar,
+      bonesSet,
+      restHipsPos: bones.hips.position.clone(),
+      cache: new Map(),
+      tmpA: new THREE.Quaternion(),
+      tmpB: new THREE.Quaternion(),
+    },
+  };
+  rig.flashMats = [];
+  // VRM 材质是 MeshBasicMaterial（只有 color），走“颜色掺白”而不是 emissive
+  setupFlashTargets(rig, scene);
+  rig._animFrom = null;
+  rig._animKey = null;
+  rig._prevPose = null;
+  rig._cloth = null;
+  return true;
+}
+
+function vrmWorld(bone, v) {
+  const hit = v.cache.get(bone);
+  if (hit) return hit;
+  const rw = v.restWorld.get(bone);
+  const d = v.driven && v.driven.get(bone);
+  let w;
+  if (d) {
+    w = d.clone().multiply(v.restChar.get(bone));
+  } else {
+    const p = bone.parent;
+    if (p && v.bonesSet.has(p)) {
+      w = vrmWorld(p, v).clone().multiply(v.restLocal.get(bone) || rw);
+    } else {
+      w = v.restChar.get(bone).clone();
+    }
+  }
+  v.cache.set(bone, w);
+  return w;
+}
+
+function syncAnimeHero(rig) {
+  const ex = rig.extra;
+  if (!ex || !ex.animeModel || !ex.vrm) return;
+  const v = ex.vrm;
+  const b = v.bones;
+  const qm = rig.model.quaternion;
+  const qu = rig.upper.quaternion;
+  const mU = v.tmpA.copy(qm).multiply(qu);
+  const driven = new Map();
+  const put = (bone, q) => driven.set(bone, q.clone());
+
+  put(b.hips, qm.clone());
+  put(b.spine, mU.clone());
+  put(b.head, mU.clone().multiply(rig.head.quaternion));
+  put(b.armR, mU.clone().multiply(rig.armR.quaternion).multiply(ARM_DOWN_R));
+  put(b.elbowR, mU.clone().multiply(rig.armR.quaternion).multiply(rig.elbowR.quaternion).multiply(ARM_DOWN_R));
+  put(b.armL, mU.clone().multiply(rig.armL.quaternion).multiply(ARM_DOWN_L));
+  put(b.elbowL, mU.clone().multiply(rig.armL.quaternion).multiply(rig.elbowL.quaternion).multiply(ARM_DOWN_L));
+  put(b.legR, qm.clone().multiply(rig.legR.quaternion));
+  put(b.legL, qm.clone().multiply(rig.legL.quaternion));
+
+  v.driven = driven;
+  v.cache.clear();
+
+  for (const [bone, d] of driven) {
+    const target = v.tmpB.copy(d).multiply(v.restChar.get(bone));
+    const p = bone.parent;
+    let pw;
+    if (p && v.bonesSet.has(p)) pw = vrmWorld(p, v);
+    else pw = F;
+    bone.quaternion.copy(pw).invert().multiply(target);
+  }
+
+  // 身体位移（下蹲/闪避/前冲）写到髋骨；模型局部空间相对角色空间绕 Y 翻转
+  const mp = rig.model.position;
+  b.hips.position.set(
+    v.restHipsPos.x - mp.x / VRM_SCALE,
+    v.restHipsPos.y + mp.y / VRM_SCALE,
+    v.restHipsPos.z - mp.z / VRM_SCALE,
+  );
 }
 
 export function createHero() {
@@ -807,9 +1012,11 @@ export function createHero() {
   rig.weapon = sword;
   rig.sword = sword;
 
-  // 异步载入写实模型，加载完成后原地替换程序化身体（失败则保留程序化模型）
+  // 异步载入主角模型，加载完成后原地替换程序化身体（失败则保留程序化模型）
   loadHeroModel().then((gltf) => {
-    if (gltf) applyRealHeroModel(rig, gltf);
+    if (!gltf) return;
+    if (applyAnimeHeroModel(rig, gltf)) return;
+    applyRealHeroModel(rig, gltf);
   });
 
   return rig;
@@ -1501,6 +1708,61 @@ export function animateRig(rig, o = {}) {
       blendJoints(rig, rig._animFrom, smooth(rig._animBlend / dur));
     }
   }
+
+  if (rig.extra && rig.extra.animeModel) syncAnimeHero(rig);
 }
 
 export { ENEMY_PALETTES };
+
+/* =========================================================
+   主角受击闪白（只作用于主角自己的材质）
+
+   setupFlashTargets：把主角 mesh 上的材质克隆一份换回去，并记录每个克隆材质的原色。
+     克隆是“防串色”的关键：原材质可能被多个 mesh、甚至场景里别的物体共享，
+     改原材质会一起染色；克隆后只改克隆体，其它物体不受影响。
+     同一个原材质只克隆一次，主角内部的共享关系保持。
+   applyFlashTint：每帧用“原色 → 白色”的插值重算颜色。
+     每次都从 baseColor 重新算，不在上一帧颜色上叠加，
+     所以 amount 降到 0 时颜色精确回到原色，不会越淡越黑。
+   ========================================================= */
+const FLASH_WHITE = new THREE.Color(0xffffff);
+const FLASH_MAX_MIX = 0.85;
+
+export function setupFlashTargets(rig, root) {
+  const cloneBySource = new Map();
+  const targets = [];
+
+  root.traverse((o) => {
+    if (!o.isMesh) return; // SkinnedMesh 的 isMesh 也为 true
+    if (!o.material) return;
+    const list = Array.isArray(o.material) ? o.material : [o.material];
+    const swapped = list.map((src) => {
+      const cached = cloneBySource.get(src);
+      if (cached) return cached;
+      const clone = src.clone();
+      clone.needsUpdate = true;
+      if (src.name) clone.name = src.name;
+      cloneBySource.set(src, clone);
+      const color = clone.color;
+      if (color && color.isColor) {
+        targets.push({ mat: clone, baseColor: color.clone() });
+      }
+      return clone;
+    });
+    o.material = Array.isArray(o.material) ? swapped : swapped[0];
+  });
+
+  rig.flashTargets = targets;
+  return targets;
+}
+
+export function applyFlashTint(rig, amount) {
+  const targets = rig && rig.flashTargets;
+  if (!targets || targets.length === 0) return;
+  const a = amount > 0 ? (amount > 1 ? 1 : amount) : 0;
+  const mix = a * FLASH_MAX_MIX;
+  for (let i = 0; i < targets.length; i++) {
+    const t = targets[i];
+    t.mat.color.copy(t.baseColor).lerp(FLASH_WHITE, mix);
+  }
+}

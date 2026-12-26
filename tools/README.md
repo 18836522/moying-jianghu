@@ -1,7 +1,19 @@
 # 主角模型工具
 
+## 当前主角（v1.3.0 起，VRM 动漫角色）
+
+```bash
+cd tools && node prep_anime_hero.mjs ../models/hero_anime_B.glb ../public/models/hero.glb
+```
+
+`prep_anime_hero.mjs` 读取 VRoid 动漫角色源模型 `models/hero_anime_B.glb`（VRM 骨架 J_Bip_*、125 关节、带 Idle/Walk/Wave 与表情），去掉动画轨道和 56 个表情形态键、贴图转 1024 WebP，输出约 2.1 MB 的 `public/models/hero.glb`（15,259 面、125 骨骼、无动画）。游戏动作仍由代码驱动：`src/character.js` 的 `applyAnimeHeroModel()` / `syncAnimeHero()` 把 9 个虚拟关节的角度重定向到 VRM 骨骼，细节见 `AGENTS.md` 第 4 节。
+
+下面的减面 / 绑骨 / 压暗披风流程针对旧写实主角源模型（`models/hero_jianxia_static.glb`），仅留档，当前不用。
+
+---
+
 把 Meshy 导出的静态模型 `models/hero_jianxia_static.glb`（约 100 万面、无骨骼、无动画）
-重新生成游戏使用的主角模型 `public/models/hero.glb`（约 4.5 万面、9 根骨骼蒙皮、无动画）。
+重新生成旧主角模型（约 4.5 万面、9 根骨骼蒙皮、无动画）。
 
 全程只用 Node，不需要 Blender、Meshy 或 Mixamo。
 

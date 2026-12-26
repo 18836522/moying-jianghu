@@ -3,7 +3,7 @@
 > 给任何 AI 编程工具（Freebuff、Cursor、Codex、Claude Code 等）看的项目记忆。
 > 改代码、改模型、发版前先读本文件；每次改动后按第 7 节写一条记录到 `AI_CHANGELOG.md`。
 
-最后更新：2026-12-23 · 当前线上版本：versionName `1.2.3` / versionCode `7`
+最后更新：2026-12-26 · 当前线上版本：versionName `1.3.0` / versionCode `8`
 
 ## 1. 项目是什么
 
@@ -12,8 +12,8 @@
 
 - 正式站（国内可访问，APK 下载与更新检查都走它）：https://tk24vf.gicp.fun
 - 备用站（Freebuff Sites）：https://site-li8by1.freebuff.site
-- 仓库：`origin = https://github.com/18836522/moying-jianghu.git`（私有）
-- 线上已发布 1.2.3，但本地所有改动**尚未提交、尚未推送**（等用户明确说才提交）
+- 仓库：`origin = https://github.com/18836522/moying-jianghu.git`（公开）
+- 线上已发布 1.3.0；本地改动是否已提交以 `git log` 为准
 
 ## 2. 常用命令
 
@@ -38,12 +38,13 @@ src/world.js               场景、地形、建筑、灯光
 src/effects.js             剑光、粒子、伤害数字、残影（cloneSkinned）
 src/audio.js               WebAudio 音效（无素材文件）
 src/ui.js / src/style.css  HUD、菜单、样式
-public/models/hero.glb     正式主角模型（4,186,440 字节，44,999 面，9 骨骼）
+public/models/hero.glb     正式主角模型（动漫角色，约 2.1 MB，15,259 面，VRM 125 骨骼，无动画）
 public/version.json        版本号、APK 地址、更新说明（APK 更新检查读它）
-public/moying-jianghu.apk  已签名 APK（约 4.7 MB）
-models/hero_jianxia_static.glb   Meshy 源模型（22 MB，100 万面，T-pose）
-models/_work/              减面/绑骨中间产物和验证截图（可删）
-tools/                     模型处理脚本：decimate / rig / darken_cape / inspect
+public/moying-jianghu.apk  已签名 APK（约 7 MB，含新主角模型）
+models/hero_anime_B.glb    VRoid 动漫角色源模型（9.2 MB，带 Idle/Walk/Wave 与表情；游戏不使用）
+models/hero_jianxia_static.glb   旧写实主角源模型（22 MB，仅留档）
+models/_work/              模型/发版中间产物和验证截图（可删）
+tools/                     模型处理脚本：prep_anime_hero / decimate / rig / darken_cape / inspect
 android/                   Android 壳：AndroidManifest.xml、build.sh、src/、res/、keystore.jks
 .env                       本地签名密码（已 gitignore）；格式见 .env.example
 deploy/worker.js + freebuff-site.json   备用站 Worker 与部署清单
@@ -51,17 +52,15 @@ deploy/worker.js + freebuff-site.json   备用站 Worker 与部署清单
 handoff/                   交接包内容（含密钥，已 gitignore）
 ```
 
-## 4. 主角模型链路（写实模型替换）
+## 4. 主角模型链路（当前：VRM 动漫角色）
 
-- 源模型 T-pose、无骨骼、无动画；全部在云端 Node 里处理，**不依赖 Blender / Meshy / Mixamo**。
-- `tools/build.sh` 三步：
-  1. `decimate.mjs`：反量化 → 焊接顶点 → 减面到 `TARGET_TRIS=45000` → 贴图压 1024 WebP
-  2. `rig.mjs`：建 9 根骨骼 + 分段平滑权重，手臂旋转约 83.2° 下垂，写 Skin 与逆绑定矩阵
-  3. `darken_cape.mjs`：只压暗 baseColor 里的蓝色像素（披风/围巾），`SCALE=[0.55,0.50,0.52]`、`OFFSET=[8,6,10]`
-- 骨骼必须与 `src/character.js` 的 `HERO_JOINT_NAMES` 同名：`model → legL / legR / upper → head / armL → elbowL / armR → elbowR`。
-- idle / run / attack / dodge / stagger / exec 都是代码驱动（`animateRig` 绝对角度赋值），GLB 内**无动画**。
-- 加载：`loadHeroModel()` → `applyRealHeroModel()` 原地替换 rig 骨骼引用；发光长剑挂 `elbowR`，位置 `(0,-0.34,0.03)`；残影用 `SkeletonUtils.clone`。加载失败保留程序化主角。
-- 已知工具坑：`gltf-transform v4.5.1` 要显式传 `simplifier: MeshoptSimplifier`，`meshoptimizer` 锁 `0.25.0`；源模型 POSITION 是量化整数（节点 scale `0.00011593`）；UV 需应用 `KHR_texture_transform`。在项目根执行 `node -e` 引用 `sharp` 会报找不到模块，要先 `cd tools`。
+- 当前主角是 VRoid 样本 AvatarSample_B（紫发、角、白外套、短裙）。源模型 `models/hero_anime_B.glb`：T-pose、无表情形态键保留、VRM 骨架 `J_Bip_*`（125 关节），原带 Idle/Walk/Wave 动画。
+- 生成正式模型：`cd tools && node prep_anime_hero.mjs ../models/hero_anime_B.glb ../public/models/hero.glb`。该脚本删掉动画轨道与 56 个表情形态键、贴图转 1024 WebP、清理孤立资源；约 2.1 MB。
+- 游戏动作全部仍是代码驱动（`animateRig` 对 9 个虚拟关节写绝对角度），GLB 内**无动画**。
+- 适配方式：`src/character.js` 的 `applyAnimeHeroModel()` 把模型绕 Y 翻 180°（源模型面向 -Z）、放大 `VRM_SCALE=1.35`，保留虚拟关节；`syncAnimeHero()` 在每个动画帧把虚拟关节旋转换成 VRM 骨骼世界旋转，再写本地四元数。映射：hips→`J_Bip_C_Hips`、upper→`J_Bip_C_Spine`、head→`J_Bip_C_Head`、armR/elbowR→`J_Bip_L_*Arm`、armL/elbowL→`J_Bip_R_*Arm`、legR→`J_Bip_L_UpperLeg`、legL→`J_Bip_R_UpperLeg`（游戏的 armR/legR 在角色 +X 侧）。T-pose 手臂通过 `ARM_DOWN_R/L` 转到下垂。
+- 发光长剑挂在握剑手骨 `J_Bip_L_Hand`，局部位置 `(-0.035,0,0.005)`、绕 Z 转 -90°（手骨在模型空间沿 -X 伸出）。残影用 `SkeletonUtils.clone`。模型材质是 unlit（MeshBasicMaterial），`flashMats` 为空，受击闪光不生效。
+- 兼容旧 9 关节模型：`applyRealHeroModel()` 仍保留；`tools/build.sh` 的减面/绑骨/压暗流程针对旧 Meshy 源模型，仅留档。
+- 已知工具坑：`gltf-transform v4.5.1` 要显式传 `simplifier: MeshoptSimplifier`，`meshoptimizer` 锁 `0.25.0`；旧源模型 POSITION 是量化整数（节点 scale `0.00011593`）；UV 需应用 `KHR_texture_transform`。在项目根执行 `node -e` 引用 `sharp` 会报找不到模块，要先 `cd tools`。
 
 ## 5. 发版流程（顺序不能乱）
 
@@ -109,4 +108,4 @@ handoff/                   交接包内容（含密钥，已 gitignore）
 - 云主机软件渲染约 1 fps，不代表手机表现。
 - 模型肩部/腋下/披风连接处是分段平滑蒙皮，极端动作可能拉伸；无手指骨、无披风物理。
 - 中文字体是 740 字子集，新增文案缺字会回退系统字体。
-- 本地改动（v1.1.1～v1.2.3、建模工具、Android 壳、版本文件）尚未提交。
+- 新动漫主角没有表情/口型动画、无手指动作、头发与裙摆是蒙皮随动；持剑手型为 T-pose 默认手型。

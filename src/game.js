@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createHero, animateRig } from './character.js';
+import { createHero, animateRig, applyFlashTint } from './character.js';
 import { Enemy } from './enemies.js';
 import { createWaveGeometry } from './effects.js';
 
@@ -294,6 +294,7 @@ export class Game {
     for (const m of p.rig.flashMats) {
       m.emissiveIntensity = 0;
     }
+    applyFlashTint(p.rig, 0);
     // 清理残留闪光
   }
 
@@ -672,6 +673,8 @@ export class Game {
 
     this._updateLock(sdt);
     this._updatePlayer(sdt);
+    // 动漫主角受击闪白：hurtFlash 1 → 0（约 0.35s），平方映射让亮光在前 0.2s 内淡出
+    applyFlashTint(this.player.rig, this.player.hurtFlash * this.player.hurtFlash);
     this._updateProjectiles(sdt);
     this._updateEnemies(sdt);
     this._resolveBodies(sdt);
